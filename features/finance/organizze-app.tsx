@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import { categoryTotal, installmentAmounts, monthDataFor, monthMealAllowance, monthSalary, plannedReserve, recurringCategoryTotal, recurringExpensesForMonth, recurringExpenseTotal, spentFromSalary, spentTotal } from "@/features/finance/domain/finance-calculations";
@@ -848,8 +849,8 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
                 const image = safeImageUrl((item.imageId && storedProductImages[item.imageId]) || item.imageUrl);
                 const productUrl = safeProductUrl(item.productUrl);
                 return <article className="product-card" key={item.id}>
-                  <div className={`product-media ${image ? "has-image" : ""}`} style={image ? { backgroundImage: `url(${JSON.stringify(image)})` } : undefined}>
-                    {!image && <span><Icon name="cart" size={30}/><small>Prévia indisponível</small></span>}
+                  <div className={`product-media ${image ? "has-image" : ""}`}>
+                    {image ? <Image className="product-image" src={image} alt={item.description} fill sizes="(max-width: 760px) 100vw, (max-width: 1100px) 50vw, 33vw" unoptimized/> : <span><Icon name="cart" size={30}/><small>Prévia indisponível</small></span>}
                     <b>{storeName(productUrl)}</b>
                     <span className={`product-timing-badge ${item.timing === "future" ? "future" : "current"}`}>{item.timing === "future" ? "Compra futura" : "Neste mês"}</span>
                   </div>
