@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { OrganizzeApp } from "@/app/page";
+import { OrganizzeApp } from "@/features/finance";
 
 export const metadata: Metadata = {
   title: "Planejamento — Organizze",
