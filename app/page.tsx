@@ -4,7 +4,7 @@ import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import { useFinances } from "@/hooks/use-finances";
-import { categories, Category, emptyMonth, Expense, PlannedPurchase } from "@/lib/types";
+import { categories, Category, emptyMonth, Expense, IncomeChange, MonthData, PlannedPurchase } from "@/lib/types";
 import { deleteProductImage, loadProductImages, optimizeProductImage, saveProductImage, validateProductImage } from "@/lib/product-images";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -53,6 +53,40 @@ function installmentAmounts(total: number, count: number) {
   const base = Math.floor(totalInCents / count);
   const remainder = totalInCents % count;
   return Array.from({ length: count }, (_, index) => (base + (index < remainder ? 1 : 0)) / 100);
+}
+
+function effectiveIncome(history: IncomeChange[], month: string) {
+  return history.reduce((value, item) => item.effectiveFrom <= month ? item.value : value, 0);
+}
+
+function monthDataFor(history: Record<string, MonthData>, selectedMonth: string, selectedData: MonthData, targetMonth: string) {
+  return targetMonth === selectedMonth ? selectedData : history[targetMonth] || emptyMonth();
+}
+
+function monthSalary(data: MonthData, history: IncomeChange[], targetMonth: string) {
+  return data.salaryOverride ?? (data.salary > 0 ? data.salary : effectiveIncome(history, targetMonth));
+}
+
+function monthMealAllowance(data: MonthData, history: IncomeChange[], targetMonth: string) {
+  return data.mealAllowanceOverride ?? (data.mealAllowance > 0 ? data.mealAllowance : effectiveIncome(history, targetMonth));
+}
+
+function spentFromSalary(data: MonthData) {
+  return data.expenses.filter((item) => item.source !== "meal").reduce((total, item) => total + item.amount, 0);
+}
+
+function spentTotal(data: MonthData) {
+  return data.expenses.reduce((total, item) => total + item.amount, 0);
+}
+
+function categoryTotal(data: MonthData, category: Category) {
+  return data.expenses.filter((item) => item.category === category).reduce((total, item) => total + item.amount, 0);
+}
+
+function plannedReserve(items: PlannedPurchase[]) {
+  return items
+    .filter((item) => item.timing !== "future")
+    .reduce((total, item) => total + (item.amount / Math.max(item.installments || 1, 1)), 0);
 }
 
 function storeName(value?: string) {
@@ -166,7 +200,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const [profilePhotoError, setProfilePhotoError] = useState("");
   const [storedProductImages, setStoredProductImages] = useState<Record<string, string>>({});
   const [productPreview, setProductPreview] = useState<{ imageUrl: string; loading: boolean; message: string }>({ imageUrl: "", loading: false, message: "" });
-  const { data, futurePlanned, recurringSalary, recurringMealAllowance, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
+  const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
 
   useEffect(() => {
     window.localStorage.setItem(selectedMonthKey, month);
@@ -207,6 +241,61 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     }))
     .filter((item) => item.total > 0)
     .sort((a, b) => b.total - a.total), [data.expenses]);
+  const monthlyDashboard = useMemo(() => {
+    const previousMonth = shiftMonth(month, -1);
+    const previousData = monthDataFor(monthlyHistory, month, data, previousMonth);
+    const previousSpent = spentTotal(previousData);
+    const currentSpent = spentTotal(data);
+    const spentDelta = currentSpent - previousSpent;
+    const previousSalary = monthSalary(previousData, incomePreferences.salary, previousMonth);
+    const previousMeal = monthMealAllowance(previousData, incomePreferences.mealAllowance, previousMonth);
+    const previousHasData = previousData.expenses.length > 0 || previousData.planned.length > 0 || previousSalary > 0 || previousMeal > 0;
+    const categoryGrowth = categories
+      .map((category) => ({
+        category,
+        current: categoryTotal(data, category),
+        previous: categoryTotal(previousData, category),
+      }))
+      .map((item) => ({ ...item, delta: item.current - item.previous }))
+      .filter((item) => item.delta > 0)
+      .sort((a, b) => b.delta - a.delta)[0];
+    const trackedMonths = Array.from({ length: 6 }, (_, index) => shiftMonth(month, index - 5));
+    const monthSummaries = trackedMonths.map((itemMonth) => {
+      const monthData = monthDataFor(monthlyHistory, month, data, itemMonth);
+      const baseSalary = monthSalary(monthData, incomePreferences.salary, itemMonth);
+      const baseMeal = monthMealAllowance(monthData, incomePreferences.mealAllowance, itemMonth);
+      const monthSpent = spentTotal(monthData);
+      const monthSalarySpent = spentFromSalary(monthData);
+      const monthPlanned = plannedReserve(monthData.planned);
+      const monthAvailable = baseSalary - monthSalarySpent - monthPlanned;
+      const hasData = monthSpent > 0 || monthData.planned.length > 0 || baseSalary > 0 || baseMeal > 0;
+      return { month: itemMonth, spent: monthSpent, available: monthAvailable, hasData };
+    });
+    const activeMonths = monthSummaries.filter((item) => item.hasData);
+    const averageAvailable = activeMonths.length > 0
+      ? activeMonths.reduce((total, item) => total + item.available, 0) / activeMonths.length
+      : 0;
+    const upcomingInstallments = data.planned.reduce((total, item) => {
+      const installments = Math.max(item.installments || 1, 1);
+      return total + (item.amount / installments) * Math.min(Math.max(installments - 1, 0), 3);
+    }, 0);
+    const upcomingLimitMonth = shiftMonth(month, 3);
+    const futurePlansTotal = futurePlanned
+      .filter((item) => !item.startsInMonth || item.startsInMonth <= upcomingLimitMonth)
+      .reduce((total, item) => total + item.amount, 0);
+    const chartMax = Math.max(...monthSummaries.map((item) => Math.max(item.spent, Math.abs(item.available))), 1);
+    return {
+      previousMonth,
+      previousHasData,
+      spentDelta,
+      spentDeltaPercent: previousSpent > 0 ? (spentDelta / previousSpent) * 100 : null,
+      categoryGrowth,
+      averageAvailable,
+      plannedUpcoming: upcomingInstallments + futurePlansTotal,
+      monthSummaries,
+      chartMax,
+    };
+  }, [data, futurePlanned, incomePreferences, month, monthlyHistory]);
   const visibleExpenses = useMemo(() => {
     const filtered = expenseCategory === "Todas"
       ? [...data.expenses]
@@ -668,6 +757,43 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
             </div>
             <div className="budget-track"><span style={{ width: `${spentPercent}%` }}/><i style={{ left: `${committedPercent}%` }}/></div>
             <p className="helper-text">{salary === 0 ? "Comece registrando seu salário para visualizar a distribuição do mês." : available >= 0 ? `Você ainda tem ${money.format(available)} livres para este mês.` : `Seu planejamento ultrapassou o salário em ${money.format(Math.abs(available))}.`}</p>
+          </article>
+
+          <article className="panel comparison-panel">
+            <div className="panel-heading"><div><span className="eyebrow">COMPARAÇÃO</span><h2>Como este mês se comporta</h2></div><span className="status-pill">{monthlyDashboard.previousHasData ? `vs. ${labelMonth(monthlyDashboard.previousMonth)}` : "Histórico inicial"}</span></div>
+            <div className="comparison-grid">
+              <div className={`comparison-card ${!monthlyDashboard.previousHasData ? "neutral" : monthlyDashboard.spentDelta > 0 ? "negative" : monthlyDashboard.spentDelta < 0 ? "positive" : "neutral"}`}>
+                <span>Gastos vs. mês passado</span>
+                <strong>{monthlyDashboard.previousHasData ? `${monthlyDashboard.spentDelta > 0 ? "+" : monthlyDashboard.spentDelta < 0 ? "-" : ""}${money.format(Math.abs(monthlyDashboard.spentDelta))}` : "Sem base"}</strong>
+                <small>{monthlyDashboard.previousHasData && monthlyDashboard.spentDeltaPercent !== null ? `${Math.abs(Math.round(monthlyDashboard.spentDeltaPercent))}% ${monthlyDashboard.spentDelta > 0 ? "acima" : monthlyDashboard.spentDelta < 0 ? "abaixo" : "igual"} ao mês anterior` : "Registre mais um mês para comparar"}</small>
+              </div>
+              <div className="comparison-card">
+                <span>Categoria que mais cresceu</span>
+                <strong>{monthlyDashboard.categoryGrowth ? monthlyDashboard.categoryGrowth.category : "Estável"}</strong>
+                <small>{monthlyDashboard.categoryGrowth ? `Subiu ${money.format(monthlyDashboard.categoryGrowth.delta)} em relação ao mês anterior` : "Nenhuma categoria aumentou agora"}</small>
+              </div>
+              <div className={`comparison-card ${monthlyDashboard.averageAvailable < 0 ? "negative" : "positive"}`}>
+                <span>Saldo livre médio</span>
+                <strong>{money.format(monthlyDashboard.averageAvailable)}</strong>
+                <small>Média dos meses com dados nos últimos 6 meses</small>
+              </div>
+              <div className="comparison-card planned">
+                <span>Total planejado futuro</span>
+                <strong>{money.format(monthlyDashboard.plannedUpcoming)}</strong>
+                <small>Planos futuros + parcelas simuladas dos próximos 3 meses</small>
+              </div>
+            </div>
+            <div className="monthly-chart" aria-label="Histórico dos últimos 6 meses">
+              {monthlyDashboard.monthSummaries.map((item) => (
+                <div className="monthly-bar" key={item.month}>
+                  <div>
+                    <span className="spent-bar" style={{ height: `${Math.max((item.spent / monthlyDashboard.chartMax) * 100, item.spent > 0 ? 8 : 0)}%` }}/>
+                    <span className={`available-bar ${item.available < 0 ? "negative" : ""}`} style={{ height: `${Math.max((Math.abs(item.available) / monthlyDashboard.chartMax) * 100, item.hasData ? 8 : 0)}%` }}/>
+                  </div>
+                  <small>{labelMonth(item.month).slice(0, 3)}</small>
+                </div>
+              ))}
+            </div>
           </article>
 
           <article className="panel quick-panel">

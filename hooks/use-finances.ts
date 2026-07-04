@@ -9,7 +9,7 @@ import {
   signOut as firebaseSignOut,
   type User,
 } from "firebase/auth";
-import { arrayUnion, deleteField, doc, onSnapshot, setDoc } from "firebase/firestore";
+import { arrayUnion, collection, deleteField, doc, onSnapshot, setDoc } from "firebase/firestore";
 import { auth, db, hasFirebaseConfig } from "@/lib/firebase";
 import { emptyMonth, Expense, FuturePlanningData, IncomeChange, IncomePreferences, MonthData, PlannedPurchase } from "@/lib/types";
 import { blobToDataUrl } from "@/lib/product-images";
@@ -19,6 +19,7 @@ const localFutureKey = "organizze:planned:future";
 const localIncomeKey = "organizze:preferences:income";
 const localProfileKey = "organizze:preferences:profile";
 const emptyIncomePreferences = (): IncomePreferences => ({ salary: [], mealAllowance: [] });
+const monthKeyPattern = /^\d{4}-\d{2}$/;
 
 function firestoreSafe(data: MonthData): MonthData {
   return JSON.parse(JSON.stringify(data)) as MonthData;
@@ -42,6 +43,11 @@ function normalizeIncomePreferences(data?: Partial<IncomePreferences>): IncomePr
   };
 }
 
+function loadLocalMonth(month: string) {
+  const saved = localStorage.getItem(localKey(month));
+  return saved ? normalizeMonthData(JSON.parse(saved) as Partial<MonthData>) : emptyMonth();
+}
+
 function upsertIncomeChange(history: IncomeChange[], change: IncomeChange) {
   return [...history.filter((item) => item.effectiveFrom !== change.effectiveFrom), change]
     .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
@@ -53,6 +59,7 @@ function effectiveIncome(history: IncomeChange[], month: string) {
 
 export function useFinances(month: string) {
   const [data, setData] = useState<MonthData>(emptyMonth());
+  const [monthlyHistory, setMonthlyHistory] = useState<Record<string, MonthData>>({});
   const [futurePlanned, setFuturePlanned] = useState<PlannedPurchase[]>([]);
   const [incomePreferences, setIncomePreferences] = useState<IncomePreferences>(emptyIncomePreferences());
   const [profilePhoto, setProfilePhoto] = useState("");
@@ -79,6 +86,18 @@ export function useFinances(month: string) {
           localStorage.setItem(localFutureKey, JSON.stringify(nextFuture));
         }
         setData(nextMonth);
+        setMonthlyHistory(() => {
+          const months: Record<string, MonthData> = {};
+          for (let index = 0; index < localStorage.length; index += 1) {
+            const key = localStorage.key(index);
+            if (!key?.startsWith("organizze:")) continue;
+            const monthKey = key.replace("organizze:", "");
+            if (!monthKeyPattern.test(monthKey)) continue;
+            months[monthKey] = loadLocalMonth(monthKey);
+          }
+          months[month] = nextMonth;
+          return months;
+        });
         setFuturePlanned(nextFuture);
         const nextIncome = {
           salary: savedIncome.salary.length === 0 && savedMonth.salary > 0
@@ -130,6 +149,20 @@ export function useFinances(month: string) {
 
   useEffect(() => {
     if (!hasFirebaseConfig || !user || !db) return;
+    const currentDb = db;
+    const reference = collection(currentDb, "users", user.uid, "months");
+    return onSnapshot(reference, (snapshot) => {
+      const months: Record<string, MonthData> = {};
+      snapshot.forEach((monthSnapshot) => {
+        if (!monthKeyPattern.test(monthSnapshot.id)) return;
+        months[monthSnapshot.id] = normalizeMonthData(monthSnapshot.data() as Partial<MonthData>);
+      });
+      setMonthlyHistory(months);
+    });
+  }, [user]);
+
+  useEffect(() => {
+    if (!hasFirebaseConfig || !user || !db) return;
     const reference = doc(db, "users", user.uid, "preferences", "planning");
     return onSnapshot(reference, (snapshot) => {
       const saved = snapshot.exists() ? (snapshot.data() as FuturePlanningData).planned : [];
@@ -162,6 +195,7 @@ export function useFinances(month: string) {
       if (hasFirebaseConfig && user && db) {
         void setDoc(doc(db, "users", user.uid, "months", month), firestoreSafe(next));
       }
+      setMonthlyHistory((months) => ({ ...months, [month]: next }));
       return next;
     });
   }, [month, user]);
@@ -204,13 +238,17 @@ export function useFinances(month: string) {
 
   const addExpensesToMonths = useCallback((entries: Array<{ month: string; expense: Expense }>) => {
     if (!hasFirebaseConfig) {
+      const changedMonths: Record<string, MonthData> = {};
       for (const entry of entries) {
         const key = localKey(entry.month);
         const saved = localStorage.getItem(key);
         const current = saved ? normalizeMonthData(JSON.parse(saved) as Partial<MonthData>) : emptyMonth();
         if (current.expenses.some((expense) => expense.id === entry.expense.id)) continue;
-        localStorage.setItem(key, JSON.stringify({ ...current, expenses: [entry.expense, ...current.expenses] }));
+        const next = { ...current, expenses: [entry.expense, ...current.expenses] };
+        changedMonths[entry.month] = next;
+        localStorage.setItem(key, JSON.stringify(next));
       }
+      if (Object.keys(changedMonths).length > 0) setMonthlyHistory((months) => ({ ...months, ...changedMonths }));
       return;
     }
 
@@ -273,5 +311,5 @@ export function useFinances(month: string) {
   const recurringSalary = effectiveIncome(incomePreferences.salary, month);
   const recurringMealAllowance = effectiveIncome(incomePreferences.mealAllowance, month);
 
-  return { data, futurePlanned, recurringSalary, recurringMealAllowance, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled: hasFirebaseConfig, user, authReady, authError, signInWithGoogle, signOut };
+  return { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled: hasFirebaseConfig, user, authReady, authError, signInWithGoogle, signOut };
 }

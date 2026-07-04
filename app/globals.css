@@ -116,9 +116,24 @@ header p { margin: 0; color: var(--muted); font-size: 12px; }
 .budget-track { height: 5px; background: #edf0ea; border-radius: 5px; position: relative; overflow: visible; }.budget-track span { display: block; height: 100%; max-width: 100%; border-radius: inherit; background: var(--green); }.budget-track i { position: absolute; top: -3px; width: 2px; height: 11px; background: var(--purple); }
 .helper-text { margin: 10px 0 0; color: var(--muted); font-size: 9.5px; }
 
-.quick-panel { display: flex; flex-direction: column; }.quick-panel h2 { margin-bottom: 18px; }
+.quick-panel { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+.quick-panel > .eyebrow, .quick-panel > h2 { grid-column: 1 / -1; }
+.quick-panel h2 { margin-bottom: 18px; }
 .quick-action { width: 100%; min-height: 66px; display: flex; align-items: center; gap: 11px; padding: 10px; border: 1px solid var(--line); background: white; border-radius: 13px; cursor: pointer; text-align: left; margin-top: 9px; transition: .2s; }
 .quick-action:hover { transform: translateY(-2px); border-color: #cdd5ca; box-shadow: 0 8px 20px rgba(39,55,45,.06); }.quick-action > span:nth-child(2) { flex: 1; display: grid; gap: 3px; }.quick-action strong { font-size: 10.5px; }.quick-action small { color: var(--muted); font-size: 8.5px; }.quick-action > svg { color: #a9afa9; }
+.overview-panel, .comparison-panel { grid-column: 1 / -1; }
+.comparison-grid { margin-top: 22px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.comparison-card { min-width: 0; padding: 15px; display: grid; gap: 5px; border: 1px solid #e2e8df; border-radius: 14px; background: #f8faf6; }
+.comparison-card > span { color: var(--muted); font-size: 9px; font-weight: 850; letter-spacing: .7px; text-transform: uppercase; }
+.comparison-card strong { overflow: hidden; font-size: 18px; letter-spacing: -.5px; text-overflow: ellipsis; white-space: nowrap; }
+.comparison-card small { min-height: 28px; color: #879189; font-size: 9px; line-height: 1.45; }
+.comparison-card.positive strong { color: var(--green); }.comparison-card.negative strong { color: #b84f40; }.comparison-card.planned strong { color: var(--purple); }
+.monthly-chart { height: 170px; margin-top: 18px; padding: 18px 15px 10px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; gap: 12px; border-radius: 15px; background: #f3f6ef; }
+.monthly-bar { min-width: 0; display: grid; gap: 8px; text-align: center; }
+.monthly-bar > div { height: 112px; display: flex; align-items: end; justify-content: center; gap: 5px; }
+.monthly-bar span { width: 13px; min-height: 0; border-radius: 8px 8px 3px 3px; transition: height .2s ease; }
+.spent-bar { background: #d86d5d; }.available-bar { background: var(--green); }.available-bar.negative { background: #8b3f37; }
+.monthly-bar small { color: var(--muted); font-size: 9px; font-weight: 800; }
 .list-panel { min-height: 296px; }
 .text-button { display: flex; align-items: center; gap: 5px; color: var(--green); border: 0; background: transparent; font-size: 9px; font-weight: 800; cursor: pointer; }
 .item-list { margin-top: 18px; display: grid; }
@@ -171,7 +186,8 @@ header p { margin: 0; color: var(--muted); font-size: 12px; }
   .mobile-theme-toggle { width: 46px; height: 46px; flex: 0 0 auto; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 14px; color: var(--green); background: white; box-shadow: var(--shadow); cursor: pointer; }
   .summary-grid { grid-template-columns: 1fr 1fr; gap: 9px; }.summary-card { padding: 14px; }.card-heading { font-size: 9px; }.card-icon { width: 30px; height: 30px; }.summary-card > strong { font-size: 17px; }
   .panel { padding: 18px; }.overview-body { grid-template-columns: 1fr; justify-items: center; gap: 20px; }.breakdown { width: 100%; }
-  .quick-panel { display: flex; }
+  .quick-panel { display: grid; grid-template-columns: 1fr; }
+  .quick-panel > .eyebrow, .quick-panel > h2 { grid-column: auto; }
   .list-item { gap: 8px; }.buy-button span { display: none; }
   .expense-summary .summary-card { padding: 16px; }.expense-filters { display: grid; grid-template-columns: 1fr 1fr; align-items: end; }.expense-filters select { width: 100%; min-width: 0; }.expense-filters > small { grid-column: 1 / -1; margin: 0; }.spending-impact { padding: 14px; }
   .mobile-nav { position: fixed; z-index: 50; left: 16px; right: 16px; bottom: 14px; height: 66px; display: flex; align-items: center; justify-content: space-around; padding: 6px 18px; border: 1px solid var(--line); border-radius: 20px; background: rgba(255,255,255,.94); box-shadow: 0 14px 40px rgba(31,52,40,.18); backdrop-filter: blur(10px); }
@@ -210,6 +226,10 @@ header p { font-size: 14px; line-height: 1.55; }
 .helper-text { margin-top: 12px; font-size: 11px; line-height: 1.5; }
 .quick-action { min-height: 76px; }.quick-action strong { font-size: 13px; }.quick-action small { font-size: 11px; line-height: 1.4; }
 .text-button { gap: 7px; font-size: 12px; }
+.comparison-card > span { font-size: 10px; }
+.comparison-card strong { font-size: 21px; }
+.comparison-card small { font-size: 11px; }
+.monthly-bar small { font-size: 10px; }
 
 .focused-list .list-item, .expense-list-panel .list-item { min-height: 70px; }
 .category-icon { width: 39px; height: 39px; border-radius: 11px; }
@@ -244,6 +264,8 @@ header p { font-size: 14px; line-height: 1.55; }
   .list-item > div strong { font-size: 12px; }
   .list-item > div small { font-size: 10px; }
   .expense-filters select { font-size: 11px; }
+  .comparison-grid { grid-template-columns: 1fr 1fr; }
+  .monthly-chart { gap: 8px; padding-inline: 10px; }
 }
 
 /* Planning storefront */
@@ -300,6 +322,11 @@ header p { font-size: 14px; line-height: 1.55; }
 @media (max-width: 420px) {
   .summary-grid.planning-summary { grid-template-columns: 1fr; }
   .summary-grid.planning-summary .available-card { grid-column: auto; }
+  .comparison-grid { grid-template-columns: 1fr; }
+  .comparison-card small { min-height: 0; }
+  .monthly-chart { height: 150px; }
+  .monthly-bar > div { height: 94px; }
+  .monthly-bar span { width: 10px; }
 }
 
 /* Expense page: compact layouts must never truncate financial values. */
@@ -424,10 +451,10 @@ html[data-theme="dark"] .auth-orbit, html[data-theme="dark"] .card-icon.lime, ht
 html[data-theme="dark"] .google-button { border-color: var(--line); color: var(--ink); }
 html[data-theme="dark"] .google-button:hover, html[data-theme="dark"] .quick-action:hover, html[data-theme="dark"] .secondary-button:hover { background: #1b2821; border-color: #405146; box-shadow: 0 12px 28px rgba(0,0,0,.24); }
 html[data-theme="dark"] .month-picker button:hover, html[data-theme="dark"] .modal-close { background: #223027; }
-html[data-theme="dark"] .local-banner, html[data-theme="dark"] .status-pill, html[data-theme="dark"] .buy-button, html[data-theme="dark"] .spending-impact, html[data-theme="dark"] .expense-filters, html[data-theme="dark"] .empty-state > span, html[data-theme="dark"] .installment-box, html[data-theme="dark"] .product-form-preview, html[data-theme="dark"] .product-link-field > button, html[data-theme="dark"] .month-data-summary > div, html[data-theme="dark"] .account-profile { background: #1a261f; }
+html[data-theme="dark"] .local-banner, html[data-theme="dark"] .status-pill, html[data-theme="dark"] .buy-button, html[data-theme="dark"] .spending-impact, html[data-theme="dark"] .expense-filters, html[data-theme="dark"] .empty-state > span, html[data-theme="dark"] .installment-box, html[data-theme="dark"] .product-form-preview, html[data-theme="dark"] .product-link-field > button, html[data-theme="dark"] .month-data-summary > div, html[data-theme="dark"] .account-profile, html[data-theme="dark"] .monthly-chart { background: #1a261f; }
 html[data-theme="dark"] .local-banner { color: #aab6ae; }
 html[data-theme="dark"] .local-banner span, html[data-theme="dark"] .text-button, html[data-theme="dark"] .product-actions > a, html[data-theme="dark"] .sync-status, html[data-theme="dark"] .secondary-button, html[data-theme="dark"] .product-link-field > button, html[data-theme="dark"] .empty-state button { color: var(--green); }
-html[data-theme="dark"] .summary-card, html[data-theme="dark"] .panel, html[data-theme="dark"] .month-picker, html[data-theme="dark"] .quick-action, html[data-theme="dark"] .product-card, html[data-theme="dark"] .modal, html[data-theme="dark"] .account-details, html[data-theme="dark"] .account-profile, html[data-theme="dark"] .secondary-button, html[data-theme="dark"] .product-link-field > button { border-color: var(--line); }
+html[data-theme="dark"] .summary-card, html[data-theme="dark"] .panel, html[data-theme="dark"] .month-picker, html[data-theme="dark"] .quick-action, html[data-theme="dark"] .product-card, html[data-theme="dark"] .modal, html[data-theme="dark"] .account-details, html[data-theme="dark"] .account-profile, html[data-theme="dark"] .secondary-button, html[data-theme="dark"] .product-link-field > button, html[data-theme="dark"] .comparison-card { border-color: var(--line); }
 html[data-theme="dark"] .card-heading button, html[data-theme="dark"] .icon-button { color: #7f8c84; }
 html[data-theme="dark"] .icon-button:hover { color: var(--coral); }
 html[data-theme="dark"] .card-icon.coral { background: rgba(255,154,132,.16); color: #ffb19f; }
@@ -438,6 +465,11 @@ html[data-theme="dark"] .benefit-card.benefit-negative, html[data-theme="dark"] 
 html[data-theme="dark"] .benefit-card.benefit-negative > strong, html[data-theme="dark"] .danger-button, html[data-theme="dark"] .form-error { color: #ff9f91; }
 html[data-theme="dark"] .available-card.negative { background: #4d211d; border-color: #5b2a25; }
 html[data-theme="dark"] .summary-card > small, html[data-theme="dark"] .spending-impact > div:last-child small, html[data-theme="dark"] .category-row small, html[data-theme="dark"] .auth-privacy, html[data-theme="dark"] .expense-filters > small { color: #8e9a92; }
+html[data-theme="dark"] .comparison-card { background: #111a15; }
+html[data-theme="dark"] .comparison-card small { color: #8e9a92; }
+html[data-theme="dark"] .comparison-card.negative strong { color: #ff9b88; }
+html[data-theme="dark"] .spent-bar { background: #ff8e79; }
+html[data-theme="dark"] .available-bar.negative { background: #ff7b69; }
 html[data-theme="dark"] .summary-percentage, html[data-theme="dark"] .form-error { background: rgba(255,126,103,.13); }
 html[data-theme="dark"] .summary-percentage { color: #ffad9d; }
 html[data-theme="dark"] .donut { background: conic-gradient(var(--green) 0 var(--progress), var(--lime) var(--progress) calc(var(--progress) + 24deg), #253029 calc(var(--progress) + 24deg)); }
