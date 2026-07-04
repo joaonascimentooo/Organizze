@@ -247,6 +247,40 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     if (cursor < 360) segments.push(`var(--donut-track) ${cursor.toFixed(2)}deg 360deg`);
     return `conic-gradient(${segments.join(", ")})`;
   }, [expensesByCategory, salary, spent, spentPercent]);
+  const overviewCategoryItems = useMemo(() => categoryOptions
+    .map((category) => ({
+      id: category.id,
+      label: category.name,
+      color: category.color,
+      icon: category.icon,
+      amount: data.expenses
+        .filter((item) => item.category === category.id && item.source !== "meal")
+        .reduce((sum, item) => sum + item.amount, 0) + recurringCategoryTotal(
+          recurringExpenses.filter((item) => (item.source ?? "salary") !== "meal"),
+          month,
+          category.id,
+        ),
+    }))
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => b.amount - a.amount), [categoryOptions, data.expenses, month, recurringExpenses]);
+  const overviewLegendItems = useMemo(() => [
+    ...overviewCategoryItems,
+    ...(plannedThisMonth > 0 ? [{ id: "planned", label: "Reservado", color: "#9d87e8", icon: "cart", amount: plannedThisMonth }] : []),
+    ...(Math.max(available, 0) > 0 ? [{ id: "free", label: "Saldo livre", color: "#dfff75", icon: "wallet", amount: Math.max(available, 0) }] : []),
+  ], [available, overviewCategoryItems, plannedThisMonth]);
+  const overviewDonutBackground = useMemo(() => {
+    if (salary <= 0 || overviewLegendItems.length === 0) return undefined;
+    let cursor = 0;
+    const segments = overviewLegendItems.map((item, index) => {
+      const degrees = Math.min((item.amount / salary) * 360, 360 - cursor);
+      const next = index === overviewLegendItems.length - 1 ? Math.min(cursor + degrees, 360) : Math.min(cursor + degrees, 360);
+      const segment = `${item.color} ${cursor.toFixed(2)}deg ${next.toFixed(2)}deg`;
+      cursor = next;
+      return segment;
+    });
+    if (cursor < 360) segments.push(`var(--donut-track) ${cursor.toFixed(2)}deg 360deg`);
+    return `conic-gradient(${segments.join(", ")})`;
+  }, [overviewLegendItems, salary]);
   const monthlyDashboard = useMemo(() => {
     const previousMonth = shiftMonth(month, -1);
     const previousData = monthDataFor(monthlyHistory, month, data, previousMonth);
@@ -842,17 +876,34 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
           <article className="panel overview-panel">
             <div className="panel-heading"><div><span className="eyebrow">RESUMO</span><h2>Visão do mês</h2></div><span className="status-pill">{committedPercent <= 70 ? "No caminho certo" : committedPercent <= 90 ? "Atenção ao limite" : "Orçamento apertado"}</span></div>
             <div className="overview-body">
-              <div className="donut" style={{ "--progress": `${committedPercent * 3.6}deg` } as React.CSSProperties}><div><strong>{Math.round(committedPercent)}%</strong><span>comprometido</span></div></div>
-              <div className="breakdown">
-                <div><span><i className="dot spent"/>Gastos do salário</span><strong>{money.format(salarySpent)}</strong></div>
-                {mealAllowance > 0 && <div><span><i className="dot meal"/>Usado do vale</span><strong>{money.format(mealSpent)}</strong></div>}
-                {recurringSpent > 0 && <div><span><i className="dot recurring"/>Gastos fixos</span><strong>{money.format(recurringSpent)}</strong></div>}
-                <div><span><i className="dot planned"/>Reservado neste mês</span><strong>{money.format(plannedThisMonth)}</strong></div>
-                {plannedForFuture > 0 && <div><span><i className="dot future"/>Compras futuras</span><strong>{money.format(plannedForFuture)}</strong></div>}
-                <div><span><i className="dot free"/>Saldo livre</span><strong>{money.format(Math.max(available, 0))}</strong></div>
+              <div className="donut overview-donut" style={{ "--progress": `${committedPercent * 3.6}deg`, background: overviewDonutBackground } as React.CSSProperties}><div><strong>{Math.round(committedPercent)}%</strong><span>comprometido</span></div></div>
+              <div className="overview-legend">
+                {overviewLegendItems.map((item) => {
+                  const percentage = salary > 0 ? Math.round((item.amount / salary) * 100) : 0;
+                  return <div className="overview-legend-row" key={item.id}>
+                    <span className="legend-label"><i style={{ backgroundColor: item.color }}/><Icon name={item.icon} size={13}/>{item.label}</span>
+                    <span className="legend-percent">{percentage}%</span>
+                    <strong>{money.format(item.amount)}</strong>
+                  </div>;
+                })}
+                {mealAllowance > 0 && <div className="overview-legend-row secondary">
+                  <span className="legend-label"><i className="dot meal"/>Usado do vale</span>
+                  <span className="legend-percent">{mealAllowance > 0 ? Math.round((mealSpent / mealAllowance) * 100) : 0}%</span>
+                  <strong>{money.format(mealSpent)}</strong>
+                </div>}
+                {plannedForFuture > 0 && <div className="overview-legend-row secondary">
+                  <span className="legend-label"><i className="dot future"/>Compras futuras</span>
+                  <span className="legend-percent">Futuro</span>
+                  <strong>{money.format(plannedForFuture)}</strong>
+                </div>}
               </div>
             </div>
-            <div className="budget-track"><span style={{ width: `${spentPercent}%` }}/><i style={{ left: `${committedPercent}%` }}/></div>
+            <div className="budget-track overview-budget-track">
+              {overviewLegendItems.map((item) => (
+                <span key={item.id} style={{ width: `${salary > 0 ? Math.min((item.amount / salary) * 100, 100) : 0}%`, backgroundColor: item.color }}/>
+              ))}
+              <i style={{ left: `${committedPercent}%` }}/>
+            </div>
             <p className="helper-text">{salary === 0 ? "Comece registrando seu salário para visualizar a distribuição do mês." : available >= 0 ? `Você ainda tem ${money.format(available)} livres para este mês.` : `Seu planejamento ultrapassou o salário em ${money.format(Math.abs(available))}.`}</p>
           </article>
 

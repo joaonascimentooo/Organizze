@@ -110,11 +110,23 @@ header p { margin: 0; color: var(--muted); font-size: 12px; }
 .donut { --progress: 0deg; width: 134px; height: 134px; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(var(--green) 0 var(--progress), var(--lime) var(--progress) calc(var(--progress) + 24deg), #edf0ea calc(var(--progress) + 24deg)); position: relative; }
 .donut:after { content: ''; position: absolute; inset: 14px; background: white; border-radius: 50%; }
 .donut div { position: relative; z-index: 1; text-align: center; display: grid; }.donut strong { font-size: 24px; letter-spacing: -1px; }.donut span { color: var(--muted); font-size: 8.5px; }
+.overview-donut { box-shadow: inset 0 0 0 1px rgba(24,33,27,.04); }
+.overview-legend { display: grid; gap: 9px; }
+.overview-legend-row { min-height: 30px; display: grid; grid-template-columns: minmax(0, 1fr) 52px minmax(92px, auto); align-items: center; gap: 14px; font-size: 10px; }
+.overview-legend-row.secondary { opacity: .72; }
+.legend-label { min-width: 0; display: flex; align-items: center; gap: 7px; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.legend-label i { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; }
+.legend-percent { justify-self: end; padding: 4px 7px; border-radius: 999px; color: var(--green); background: #eef5df; font-size: 8px; font-weight: 850; }
+.overview-legend-row strong { justify-self: end; font-size: 11px; white-space: nowrap; }
 .breakdown { display: grid; gap: 14px; }
 .breakdown > div { display: flex; align-items: center; justify-content: space-between; gap: 20px; font-size: 10px; }
 .breakdown > div span { display: flex; align-items: center; color: var(--muted); }.breakdown strong { font-size: 11px; }
 .dot { width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; }.dot.spent { background: var(--green); }.dot.meal { background: #e6a43a; }.dot.recurring { background: var(--coral); }.dot.planned { background: var(--purple); }.dot.future { background: #98a39a; }.dot.free { background: var(--lime); border: 1px solid #b6cd69; }
 .budget-track { height: 5px; background: #edf0ea; border-radius: 5px; position: relative; overflow: visible; }.budget-track span { display: block; height: 100%; max-width: 100%; border-radius: inherit; background: var(--green); }.budget-track i { position: absolute; top: -3px; width: 2px; height: 11px; background: var(--purple); }
+.overview-budget-track { display: flex; overflow: hidden; }
+.overview-budget-track span { flex: 0 0 auto; max-width: none; border-radius: 0; }
+.overview-budget-track span:first-child { border-radius: 5px 0 0 5px; }
+.overview-budget-track span:last-of-type { border-radius: 0 5px 5px 0; }
 .helper-text { margin: 10px 0 0; color: var(--muted); font-size: 9.5px; }
 
 .quick-panel { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
@@ -187,7 +199,9 @@ header p { margin: 0; color: var(--muted); font-size: 12px; }
   header p { max-width: 290px; }.header-actions { width: 100%; }.month-picker { flex: 1; width: auto; min-width: 0; }
   .mobile-theme-toggle { width: 46px; height: 46px; flex: 0 0 auto; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 14px; color: var(--green); background: white; box-shadow: var(--shadow); cursor: pointer; }
   .summary-grid { grid-template-columns: 1fr 1fr; gap: 9px; }.summary-card { padding: 14px; }.card-heading { font-size: 9px; }.card-icon { width: 30px; height: 30px; }.summary-card > strong { font-size: 17px; }
-  .panel { padding: 18px; }.overview-body { grid-template-columns: 1fr; justify-items: center; gap: 20px; }.breakdown { width: 100%; }
+  .panel { padding: 18px; }.overview-body { grid-template-columns: 1fr; justify-items: center; gap: 20px; }.breakdown, .overview-legend { width: 100%; }
+  .overview-legend-row { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; }
+  .overview-legend-row strong { grid-column: 1 / -1; justify-self: start; }
   .quick-panel { display: grid; grid-template-columns: 1fr; }
   .quick-panel > .eyebrow, .quick-panel > h2 { grid-column: auto; }
   .list-item { gap: 8px; }.buy-button span { display: none; }
