@@ -1,4 +1,11 @@
-export type Category = "Casa" | "Alimentação" | "Transporte" | "Lazer" | "Saúde" | "Outros";
+export type Category = string;
+
+export type CategoryDefinition = {
+  id: Category;
+  name: string;
+  color: string;
+  icon: string;
+};
 
 export type Expense = {
   id: string;
@@ -64,6 +71,19 @@ export type RecurringExpensesData = {
   items: RecurringExpense[];
 };
 
+export type CategoriesData = {
+  items: CategoryDefinition[];
+};
+
 export const emptyMonth = (): MonthData => ({ salary: 0, mealAllowance: 0, expenses: [], planned: [] });
 
-export const categories: Category[] = ["Casa", "Alimentação", "Transporte", "Lazer", "Saúde", "Outros"];
+export const defaultCategories: CategoryDefinition[] = [
+  { id: "Casa", name: "Casa", color: "#2e6951", icon: "home" },
+  { id: "Alimenta\u00e7\u00e3o", name: "Alimenta\u00e7\u00e3o", color: "#ef9d5c", icon: "meal" },
+  { id: "Transporte", name: "Transporte", color: "#6f96d4", icon: "car" },
+  { id: "Lazer", name: "Lazer", color: "#967be5", icon: "sparkle" },
+  { id: "Sa\u00fade", name: "Sa\u00fade", color: "#df7188", icon: "heart" },
+  { id: "Outros", name: "Outros", color: "#8e9991", icon: "tag" },
+];
+
+export const categories: Category[] = defaultCategories.map((category) => category.id);

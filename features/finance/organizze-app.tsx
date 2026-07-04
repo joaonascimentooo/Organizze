@@ -7,7 +7,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { categoryTotal, installmentAmounts, monthDataFor, monthMealAllowance, monthSalary, plannedReserve, recurringCategoryTotal, recurringExpensesForMonth, recurringExpenseTotal, spentFromSalary, spentTotal } from "@/features/finance/domain/finance-calculations";
 import { installmentDate, labelMonth, monthKey, shiftMonth } from "@/features/finance/domain/months";
 import { useFinances } from "@/features/finance/hooks/use-finances";
-import { categories, Category, emptyMonth, Expense, PlannedPurchase, RecurringExpense } from "@/features/finance/types";
+import { Category, CategoryDefinition, defaultCategories, emptyMonth, Expense, PlannedPurchase, RecurringExpense } from "@/features/finance/types";
 import { deleteProductImage, loadProductImages, optimizeProductImage, saveProductImage, validateProductImage } from "@/features/planning";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -86,6 +86,11 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
     sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></>,
     moon: <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a7 7 0 1 0 11 11Z"/>,
     logout: <><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/></>,
+    home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></>,
+    car: <><path d="M5 17h14l-1.5-6.5A2 2 0 0 0 15.6 9H8.4a2 2 0 0 0-1.9 1.5Z"/><path d="M7 17v2M17 17v2M7.5 13h9"/></>,
+    heart: <path d="M20.8 4.6a5.2 5.2 0 0 0-7.4 0L12 6l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 20.8l8.8-8.8a5.2 5.2 0 0 0 0-7.4Z"/>,
+    sparkle: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/></>,
+    tag: <><path d="M20 12 12 20 4 12V4h8Z"/><path d="M8.5 8.5h.01"/></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{paths[name]}</svg>;
 }
@@ -104,14 +109,22 @@ function Modal({ title, subtitle, children, onClose }: { title: string; subtitle
   );
 }
 
-function CategorySelect({ defaultValue = "Outros" }: { defaultValue?: Category }) {
+function CategorySelect({ categories, defaultValue = "Outros" }: { categories: CategoryDefinition[]; defaultValue?: Category }) {
   return (
     <label>Categoria
       <select name="category" defaultValue={defaultValue}>
-        {categories.map((category) => <option key={category}>{category}</option>)}
+        {categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}
       </select>
     </label>
   );
+}
+
+function categoryFallback(category: Category): CategoryDefinition {
+  return { id: category, name: category, color: "#8e9991", icon: "tag" };
+}
+
+function CategoryMark({ category, size = 18 }: { category: CategoryDefinition; size?: number }) {
+  return <span className="category-icon" style={{ color: category.color, backgroundColor: `${category.color}1f` }}><Icon name={category.icon} size={size}/></span>;
 }
 
 export type OrganizzeView = "overview" | "expenses" | "planning" | "settings";
@@ -126,6 +139,9 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const [editingRecurringExpense, setEditingRecurringExpense] = useState<RecurringExpense | null>(null);
   const [expenseSort, setExpenseSort] = useState<"recent" | "highest" | "lowest">("recent");
   const [expenseCategory, setExpenseCategory] = useState<Category | "Todas">("Todas");
+  const [expenseCategorySearch, setExpenseCategorySearch] = useState("");
+  const [categorySearch, setCategorySearch] = useState("");
+  const [editingCategory, setEditingCategory] = useState<CategoryDefinition | null>(null);
   const [productLink, setProductLink] = useState("");
   const [productName, setProductName] = useState("");
   const [productAmount, setProductAmount] = useState("");
@@ -141,7 +157,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const [profilePhotoError, setProfilePhotoError] = useState("");
   const [storedProductImages, setStoredProductImages] = useState<Record<string, string>>({});
   const [productPreview, setProductPreview] = useState<{ imageUrl: string; loading: boolean; message: string }>({ imageUrl: "", loading: false, message: "" });
-  const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
+  const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, categoryDefinitions, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateCategoryDefinitions, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
 
   useEffect(() => {
     window.localStorage.setItem(selectedMonthKey, month);
@@ -158,6 +174,34 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       ...data.planned,
     ];
   }, [data.planned, futurePlanned, month]);
+  const categoryOptions = useMemo(() => {
+    const used = new Set<Category>([
+      ...data.expenses.map((item) => item.category),
+      ...data.planned.map((item) => item.category),
+      ...futurePlanned.map((item) => item.category),
+      ...recurringExpenses.map((item) => item.category),
+      ...Object.values(monthlyHistory).flatMap((item) => [
+        ...item.expenses.map((expense) => expense.category),
+        ...item.planned.map((plannedItem) => plannedItem.category),
+      ]),
+    ].filter(Boolean));
+    const merged = new Map(categoryDefinitions.map((category) => [category.id, category]));
+    used.forEach((category) => {
+      if (!merged.has(category)) merged.set(category, categoryFallback(category));
+    });
+    return Array.from(merged.values());
+  }, [categoryDefinitions, data.expenses, data.planned, futurePlanned, monthlyHistory, recurringExpenses]);
+  const categoryById = useMemo(() => new Map(categoryOptions.map((category) => [category.id, category])), [categoryOptions]);
+  const categoryName = (category: Category) => categoryById.get(category)?.name ?? category;
+  const categoryDetails = (category: Category) => categoryById.get(category) ?? categoryFallback(category);
+  const filteredCategoryOptions = useMemo(() => {
+    const search = expenseCategorySearch.trim().toLocaleLowerCase("pt-BR");
+    return search ? categoryOptions.filter((category) => category.name.toLocaleLowerCase("pt-BR").includes(search)) : categoryOptions;
+  }, [categoryOptions, expenseCategorySearch]);
+  const filteredSettingsCategories = useMemo(() => {
+    const search = categorySearch.trim().toLocaleLowerCase("pt-BR");
+    return search ? categoryOptions.filter((category) => category.name.toLocaleLowerCase("pt-BR").includes(search)) : categoryOptions;
+  }, [categoryOptions, categorySearch]);
 
   const salary = data.salaryOverride ?? (data.salary > 0 ? data.salary : recurringSalary);
   const mealAllowance = data.mealAllowanceOverride ?? (data.mealAllowance > 0 ? data.mealAllowance : recurringMealAllowance);
@@ -180,13 +224,29 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const available = salary - salarySpent - plannedThisMonth;
   const committedPercent = salary > 0 ? Math.min(((salarySpent + plannedThisMonth) / salary) * 100, 100) : 0;
   const spentPercent = salary > 0 ? Math.min((salarySpent / salary) * 100, 100) : 0;
-  const expensesByCategory = useMemo(() => categories
+  const expensesByCategory = useMemo(() => categoryOptions
     .map((category) => ({
-      category,
-      total: data.expenses.filter((item) => item.category === category).reduce((sum, item) => sum + item.amount, 0) + recurringCategoryTotal(recurringExpenses, month, category),
+      category: category.id,
+      details: category,
+      total: data.expenses.filter((item) => item.category === category.id).reduce((sum, item) => sum + item.amount, 0) + recurringCategoryTotal(recurringExpenses, month, category.id),
     }))
     .filter((item) => item.total > 0)
-    .sort((a, b) => b.total - a.total), [data.expenses, month, recurringExpenses]);
+    .sort((a, b) => b.total - a.total), [categoryOptions, data.expenses, month, recurringExpenses]);
+  const categoryDonutBackground = useMemo(() => {
+    if (expensesByCategory.length === 0 || spent <= 0) return undefined;
+    const filledDegrees = salary > 0 ? Math.min(spentPercent * 3.6, 360) : 360;
+    let cursor = 0;
+    const segments = expensesByCategory.map((item, index) => {
+      const next = index === expensesByCategory.length - 1
+        ? filledDegrees
+        : cursor + (item.total / spent) * filledDegrees;
+      const segment = `${item.details.color} ${cursor.toFixed(2)}deg ${next.toFixed(2)}deg`;
+      cursor = next;
+      return segment;
+    });
+    if (cursor < 360) segments.push(`var(--donut-track) ${cursor.toFixed(2)}deg 360deg`);
+    return `conic-gradient(${segments.join(", ")})`;
+  }, [expensesByCategory, salary, spent, spentPercent]);
   const monthlyDashboard = useMemo(() => {
     const previousMonth = shiftMonth(month, -1);
     const previousData = monthDataFor(monthlyHistory, month, data, previousMonth);
@@ -198,11 +258,12 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     const previousSalary = monthSalary(previousData, incomePreferences.salary, previousMonth);
     const previousMeal = monthMealAllowance(previousData, incomePreferences.mealAllowance, previousMonth);
     const previousHasData = previousData.expenses.length > 0 || previousData.planned.length > 0 || previousRecurringSpent > 0 || previousSalary > 0 || previousMeal > 0;
-    const categoryGrowth = categories
+    const categoryGrowth = categoryOptions
       .map((category) => ({
-        category,
-        current: categoryTotal(data, category) + recurringCategoryTotal(recurringExpenses, month, category),
-        previous: categoryTotal(previousData, category) + recurringCategoryTotal(recurringExpenses, previousMonth, category),
+        category: category.id,
+        name: category.name,
+        current: categoryTotal(data, category.id) + recurringCategoryTotal(recurringExpenses, month, category.id),
+        previous: categoryTotal(previousData, category.id) + recurringCategoryTotal(recurringExpenses, previousMonth, category.id),
       }))
       .map((item) => ({ ...item, delta: item.current - item.previous }))
       .filter((item) => item.delta > 0)
@@ -244,7 +305,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       monthSummaries,
       chartMax,
     };
-  }, [data, futurePlanned, incomePreferences, month, monthlyHistory, recurringExpenses]);
+  }, [categoryOptions, data, futurePlanned, incomePreferences, month, monthlyHistory, recurringExpenses]);
   const visibleExpenses = useMemo<ExpenseListItem[]>(() => {
     const items: ExpenseListItem[] = [
       ...data.expenses.map((item) => ({ ...item, kind: "manual" as const })),
@@ -346,6 +407,39 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     if (!confirmed) return;
     for (const item of data.planned) void deleteProductImage(user?.uid ?? null, item.imageId);
     update(() => emptyMonth());
+  }
+
+  function saveCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("name") || "").trim();
+    if (!name) return;
+    const color = String(form.get("color") || "#8e9991");
+    const icon = String(form.get("icon") || "tag");
+    const id = editingCategory?.id ?? `custom-${crypto.randomUUID()}`;
+    updateCategoryDefinitions((current) => {
+      const nextCategory = { id, name: name.slice(0, 36), color, icon };
+      if (editingCategory) return current.map((category) => category.id === editingCategory.id ? nextCategory : category);
+      return [nextCategory, ...current];
+    });
+    setEditingCategory(null);
+    event.currentTarget.reset();
+  }
+
+  function removeCategory(category: CategoryDefinition) {
+    const inUse = [
+      ...data.expenses,
+      ...data.planned,
+      ...futurePlanned,
+      ...recurringExpenses,
+      ...Object.values(monthlyHistory).flatMap((item) => [...item.expenses, ...item.planned]),
+    ].some((item) => item.category === category.id);
+    if (inUse) {
+      window.alert("Essa categoria ja tem movimentos vinculados. Renomeie para manter o historico organizado.");
+      return;
+    }
+    updateCategoryDefinitions((current) => current.filter((item) => item.id !== category.id));
+    if (editingCategory?.id === category.id) setEditingCategory(null);
   }
 
   function saveExpense(event: FormEvent<HTMLFormElement>) {
@@ -772,7 +866,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
               </div>
               <div className="comparison-card">
                 <span>Categoria que mais cresceu</span>
-                <strong>{monthlyDashboard.categoryGrowth ? monthlyDashboard.categoryGrowth.category : "Estável"}</strong>
+                <strong>{monthlyDashboard.categoryGrowth ? monthlyDashboard.categoryGrowth.name : "Estável"}</strong>
                 <small>{monthlyDashboard.categoryGrowth ? `Subiu ${money.format(monthlyDashboard.categoryGrowth.delta)} em relação ao mês anterior` : "Nenhuma categoria aumentou agora"}</small>
               </div>
               <div className={`comparison-card ${monthlyDashboard.averageAvailable < 0 ? "negative" : "positive"}`}>
@@ -810,33 +904,40 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
           <article className="panel spending-panel">
             <div className="panel-heading"><div><span className="eyebrow">DISTRIBUIÇÃO</span><h2>Onde seu dinheiro foi</h2></div></div>
             <div className="spending-impact">
-              <div className="donut expense-donut" style={{ "--progress": `${spentPercent * 3.6}deg` } as React.CSSProperties}><div><strong>{Math.round(spentPercent)}%</strong><span>do salário</span></div></div>
-              <div><span>Você gastou</span><strong>{money.format(spent)}</strong><small>{salary > 0 ? `${money.format(salarySpent)} do salário${mealSpent > 0 ? ` + ${money.format(mealSpent)} do vale` : ""}` : "Cadastre seu salário para comparar"}</small></div>
+              <div className="donut expense-donut" style={{ "--progress": `${spentPercent * 3.6}deg`, background: categoryDonutBackground } as React.CSSProperties}><div><strong>{Math.round(spentPercent)}%</strong><span>do salário</span></div></div>
+              <div><span>Você gastou</span><strong>{money.format(spent)}</strong><small>{salary > 0 ? `${money.format(salarySpent)} do salário${mealSpent > 0 ? ` + ${money.format(mealSpent)} do vale` : ""}` : "Cadastre seu salário para comparar"}</small>
+                {expensesByCategory.length > 0 && <div className="spending-category-chips">
+                  {expensesByCategory.slice(0, 3).map((item) => {
+                    const percentage = salary > 0 ? Math.round((item.total / salary) * 100) : 0;
+                    return <span key={item.category} style={{ borderColor: item.details.color, color: item.details.color }}><i style={{ backgroundColor: item.details.color }}/>{item.details.name} · {percentage}%</span>;
+                  })}
+                </div>}
+              </div>
             </div>
             {expensesByCategory.length === 0 ? <div className="chart-empty">As categorias aparecerão aqui quando você registrar um gasto.</div> : <div className="category-breakdown">
               {expensesByCategory.map((item) => {
-                const categoryIndex = categories.indexOf(item.category);
                 const percentage = spent > 0 ? (item.total / spent) * 100 : 0;
                 return <div className="category-row" key={item.category}>
-                  <div><span><i className={`category-dot category-color-${categoryIndex}`}/>{item.category}</span><strong>{money.format(item.total)}</strong></div>
-                  <div className="category-track"><span className={`category-color-${categoryIndex}`} style={{ width: `${percentage}%` }}/></div>
+                  <div><span><i className="category-dot" style={{ backgroundColor: item.details.color }}/><Icon name={item.details.icon} size={13}/>{item.details.name}</span><strong>{money.format(item.total)}</strong></div>
+                  <div className="category-track"><span style={{ width: `${percentage}%`, backgroundColor: item.details.color }}/></div>
                   <small>{Math.round(percentage)}% dos gastos</small>
                 </div>;
               })}
             </div>}
-            {expensesByCategory[0] && <div className="top-category"><span>Categoria com maior gasto</span><strong>{expensesByCategory[0].category}</strong><small>{money.format(expensesByCategory[0].total)}</small></div>}
+            {expensesByCategory[0] && <div className="top-category"><span>Categoria com maior gasto</span><strong>{expensesByCategory[0].details.name}</strong><small>{money.format(expensesByCategory[0].total)}</small></div>}
           </article>
 
           <article className="panel list-panel focused-list expense-list-panel" id="gastos">
             <div className="panel-heading"><div><span className="eyebrow">MOVIMENTAÇÕES</span><h2>Todos os gastos</h2></div><button className="text-button" onClick={openExpenseModal}><Icon name="plus" size={17}/>Adicionar</button></div>
             {visibleExpenses.length > 0 && <div className="expense-filters">
-              <label><span>Categoria</span><select value={expenseCategory} onChange={(event) => setExpenseCategory(event.target.value as Category | "Todas")}><option value="Todas">Todas as categorias</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+              <label><span>Pesquisar</span><input value={expenseCategorySearch} onChange={(event) => setExpenseCategorySearch(event.target.value)} placeholder="Buscar categoria"/></label>
+              <label><span>Categoria</span><select value={expenseCategory} onChange={(event) => setExpenseCategory(event.target.value as Category | "Todas")}><option value="Todas">Todas as categorias</option>{filteredCategoryOptions.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label>
               <label><span>Ordenar por</span><select value={expenseSort} onChange={(event) => setExpenseSort(event.target.value as "recent" | "highest" | "lowest")}><option value="recent">Mais recentes</option><option value="highest">Maior valor</option><option value="lowest">Menor valor</option></select></label>
               <small>{visibleExpenses.length} {visibleExpenses.length === 1 ? "resultado" : "resultados"}</small>
             </div>}
             {data.expenses.length === 0 && activeRecurringExpenses.length === 0 ? <Empty icon="wallet" title="Nenhum gasto por aqui" text="Quando você registrar uma saída, ela aparece nesta lista." action="Registrar primeiro gasto" onClick={openExpenseModal}/> :
               visibleExpenses.length === 0 ? <div className="filter-empty"><strong>Nenhum gasto nesta categoria</strong><span>Escolha outra categoria para visualizar os lançamentos.</span></div> :
-              <div className="item-list">{visibleExpenses.map((item) => <div className={`list-item ${item.kind === "recurring" ? "recurring-list-item" : ""}`} key={`${item.kind}-${item.id}`}><span className={`category-icon cat-${categories.indexOf(item.category)}`}><Icon name={item.source === "meal" ? "meal" : "wallet"} size={18}/></span><div><strong>{item.description}</strong><small>{item.category} · {item.source === "meal" ? "Vale-alimentação" : "Salário"} · {item.kind === "recurring" ? `Fixo todo mês, dia ${item.day}` : shortDate.format(new Date(`${item.date}T00:00:00Z`))}</small></div><b>- {money.format(item.amount)}</b>{item.kind === "recurring" ? <button className="icon-button" aria-label="Pular gasto fixo neste mês" title="Pular neste mês" onClick={() => toggleRecurringExpenseMonth(item)}><Icon name="check" size={17}/></button> : <button className="icon-button" aria-label="Editar gasto" onClick={() => openEditExpenseModal(item)}><Icon name="pencil" size={17}/></button>}{item.kind === "recurring" ? <button className="icon-button" aria-label="Editar gasto fixo" onClick={() => openEditRecurringExpenseModal(item)}><Icon name="pencil" size={17}/></button> : <button className="icon-button" aria-label="Excluir gasto" onClick={() => update((current) => ({ ...current, expenses: current.expenses.filter((entry) => entry.id !== item.id) }))}><Icon name="trash" size={17}/></button>}</div>)}</div>}
+              <div className="item-list">{visibleExpenses.map((item) => <div className={`list-item ${item.kind === "recurring" ? "recurring-list-item" : ""}`} key={`${item.kind}-${item.id}`}><CategoryMark category={categoryDetails(item.category)}/><div><strong>{item.description}</strong><small>{categoryName(item.category)} · {item.source === "meal" ? "Vale-alimentação" : "Salário"} · {item.kind === "recurring" ? `Fixo todo mês, dia ${item.day}` : shortDate.format(new Date(`${item.date}T00:00:00Z`))}</small></div><b>- {money.format(item.amount)}</b>{item.kind === "recurring" ? <button className="icon-button" aria-label="Pular gasto fixo neste mês" title="Pular neste mês" onClick={() => toggleRecurringExpenseMonth(item)}><Icon name="check" size={17}/></button> : <button className="icon-button" aria-label="Editar gasto" onClick={() => openEditExpenseModal(item)}><Icon name="pencil" size={17}/></button>}{item.kind === "recurring" ? <button className="icon-button" aria-label="Editar gasto fixo" onClick={() => openEditRecurringExpenseModal(item)}><Icon name="pencil" size={17}/></button> : <button className="icon-button" aria-label="Excluir gasto" onClick={() => update((current) => ({ ...current, expenses: current.expenses.filter((entry) => entry.id !== item.id) }))}><Icon name="trash" size={17}/></button>}</div>)}</div>}
           </article>
           </>}
 
@@ -855,7 +956,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
                     <span className={`product-timing-badge ${item.timing === "future" ? "future" : "current"}`}>{item.timing === "future" ? "Compra futura" : "Neste mês"}</span>
                   </div>
                   <div className="product-details">
-                    <span className="product-category">{item.category}</span>
+                    <span className="product-category">{categoryName(item.category)}</span>
                     <h3>{item.description}</h3>
                     <strong className="product-price">{money.format(item.amount)}</strong>
                     <div className="installment-box"><span>{installments}x</span><div><strong>{money.format(item.amount / installments)}</strong><small>{installments === 1 ? "pagamento à vista" : `por ${installments} meses · até ${labelMonth(shiftMonth(month, installments - 1))}`}</small></div></div>
@@ -896,13 +997,44 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
                   const skipped = item.skippedMonths?.includes(month);
                   const active = item.startsInMonth <= month && !skipped;
                   return <div className={`recurring-row ${!active ? "inactive" : ""}`} key={item.id}>
-                    <span className={`category-icon cat-${categories.indexOf(item.category)}`}><Icon name={item.source === "meal" ? "meal" : "wallet"} size={17}/></span>
-                    <div><strong>{item.description}</strong><small>{money.format(item.amount)} · dia {item.day} · {item.category}{skipped ? " · pulado neste mês" : item.startsInMonth > month ? ` · começa em ${labelMonth(item.startsInMonth)}` : ""}</small></div>
+                    <CategoryMark category={categoryDetails(item.category)} size={17}/>
+                    <div><strong>{item.description}</strong><small>{money.format(item.amount)} · dia {item.day} · {categoryName(item.category)}{skipped ? " · pulado neste mês" : item.startsInMonth > month ? ` · começa em ${labelMonth(item.startsInMonth)}` : ""}</small></div>
                     <button className="icon-button" aria-label={skipped ? "Cobrar neste mês" : "Pular neste mês"} title={skipped ? "Cobrar neste mês" : "Pular neste mês"} onClick={() => toggleRecurringExpenseMonth(item)} disabled={item.startsInMonth > month}><Icon name="check" size={16}/></button>
                     <button className="icon-button" aria-label="Editar gasto fixo" onClick={() => openEditRecurringExpenseModal(item)}><Icon name="pencil" size={16}/></button>
                     <button className="icon-button" aria-label="Excluir gasto fixo" onClick={() => removeRecurringExpense(item)}><Icon name="trash" size={16}/></button>
                   </div>;
                 })}</div>}
+            </article>
+
+            <article className="panel settings-panel settings-categories-panel">
+              <div className="settings-heading"><span className="settings-icon"><Icon name="tag"/></span><div><span className="eyebrow">CATEGORIAS</span><h2>Organize do seu jeito</h2><p>Crie categorias, escolha cor e icone, e encontre tudo mais rapido nos graficos.</p></div></div>
+              <form className="category-form" key={editingCategory?.id || "new-category"} onSubmit={saveCategory}>
+                <div className="category-form-preview">
+                  <CategoryMark category={{ id: "preview", name: "", color: editingCategory?.color || "#8e9991", icon: editingCategory?.icon || "tag" }}/>
+                  <strong>{editingCategory ? "Editar categoria" : "Nova categoria"}</strong>
+                </div>
+                <label>Nome<input name="name" placeholder="Ex.: Pets, Estudos, Viagens" defaultValue={editingCategory?.name || ""} required maxLength={36}/></label>
+                <div className="category-style-row">
+                  <label>Cor<input name="color" type="color" defaultValue={editingCategory?.color || "#8e9991"}/></label>
+                  <label>Icone<select name="icon" defaultValue={editingCategory?.icon || "tag"}><option value="tag">Tag</option><option value="home">Casa</option><option value="meal">Comida</option><option value="car">Transporte</option><option value="heart">Saude</option><option value="sparkle">Lazer</option><option value="wallet">Carteira</option><option value="cart">Compra</option></select></label>
+                </div>
+                <div className="category-form-actions">
+                  <button className="primary-button" type="submit">{editingCategory ? "Salvar categoria" : "Criar categoria"}</button>
+                  {editingCategory && <button className="secondary-button" type="button" onClick={() => setEditingCategory(null)}>Cancelar</button>}
+                </div>
+              </form>
+              <div className="category-search"><Icon name="grid" size={16}/><input value={categorySearch} onChange={(event) => setCategorySearch(event.target.value)} placeholder="Pesquisar categoria"/></div>
+              <div className="category-manager-list">
+                {filteredSettingsCategories.map((category) => {
+                  const isDefault = defaultCategories.some((item) => item.id === category.id);
+                  return <div className="category-manager-row" key={category.id}>
+                    <CategoryMark category={category} size={17}/>
+                    <div><strong>{category.name}</strong><small>{isDefault ? "Padrao do Organizze" : "Personalizada"}</small></div>
+                    <button className="icon-button" aria-label="Editar categoria" onClick={() => setEditingCategory(category)}><Icon name="pencil" size={16}/></button>
+                    {!isDefault && <button className="icon-button" aria-label="Excluir categoria" onClick={() => removeCategory(category)}><Icon name="trash" size={16}/></button>}
+                  </div>;
+                })}
+              </div>
             </article>
 
             <article className="panel settings-panel">
@@ -939,13 +1071,13 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
 
       {modal === "salary" && <Modal title="Qual é o seu salário?" subtitle="O valor pode continuar nos próximos meses ou valer apenas para o mês selecionado." onClose={() => setModal(null)}><form onSubmit={saveSalary}><label>Salário líquido<input name="salary" type="number" min="0" step="0.01" defaultValue={salary || ""} placeholder="R$ 0,00" autoFocus required/></label><label>Aplicar alteração<select name="scope" defaultValue="forward"><option value="forward">Deste mês em diante</option><option value="month">Somente neste mês</option></select></label><button className="primary-button" type="submit">Salvar salário</button></form></Modal>}
       {modal === "meal" && <Modal title="Vale-alimentação" subtitle="O valor pode continuar nos próximos meses ou valer apenas para o mês selecionado." onClose={() => setModal(null)}><form onSubmit={saveMealAllowance}><label>Valor recebido<input name="mealAllowance" type="number" min="0" step="0.01" defaultValue={mealAllowance || ""} placeholder="R$ 0,00" autoFocus required/></label><label>Aplicar alteração<select name="scope" defaultValue="forward"><option value="forward">Deste mês em diante</option><option value="month">Somente neste mês</option></select></label><button className="primary-button" type="submit">Salvar vale-alimentação</button></form></Modal>}
-      {modal === "expense" && <Modal title={editingExpense ? "Editar gasto" : "Registrar novo gasto"} subtitle="Anote agora para não precisar lembrar depois." onClose={closeExpenseModal}><form onSubmit={saveExpense}><label>Descrição<input name="description" placeholder="Ex.: Mercado da semana" defaultValue={editingExpense?.description || ""} autoFocus required/></label><div className="form-row"><label>Valor<input name="amount" type="number" min="0.01" step="0.01" defaultValue={editingExpense?.amount || ""} placeholder="R$ 0,00" required/></label><label>Data<input name="date" type="date" defaultValue={editingExpense?.date || new Date().toISOString().slice(0, 10)} required/></label></div><label>Pago com<select name="source" defaultValue={editingExpense?.source || "salary"}><option value="salary">Salário</option><option value="meal">Vale-alimentação</option></select></label><CategorySelect defaultValue={editingExpense?.category || "Outros"}/><button className="primary-button" type="submit">{editingExpense ? "Salvar alterações" : "Adicionar gasto"}</button></form></Modal>}
+      {modal === "expense" && <Modal title={editingExpense ? "Editar gasto" : "Registrar novo gasto"} subtitle="Anote agora para não precisar lembrar depois." onClose={closeExpenseModal}><form onSubmit={saveExpense}><label>Descrição<input name="description" placeholder="Ex.: Mercado da semana" defaultValue={editingExpense?.description || ""} autoFocus required/></label><div className="form-row"><label>Valor<input name="amount" type="number" min="0.01" step="0.01" defaultValue={editingExpense?.amount || ""} placeholder="R$ 0,00" required/></label><label>Data<input name="date" type="date" defaultValue={editingExpense?.date || new Date().toISOString().slice(0, 10)} required/></label></div><label>Pago com<select name="source" defaultValue={editingExpense?.source || "salary"}><option value="salary">Salário</option><option value="meal">Vale-alimentação</option></select></label><CategorySelect categories={categoryOptions} defaultValue={editingExpense?.category || "Outros"}/><button className="primary-button" type="submit">{editingExpense ? "Salvar alterações" : "Adicionar gasto"}</button></form></Modal>}
       {modal === "recurringExpense" && <Modal title={editingRecurringExpense ? "Editar gasto fixo" : "Novo gasto fixo"} subtitle="Use para contas que voltam todo mês, como aluguel, internet, academia ou assinaturas." onClose={closeRecurringExpenseModal}><form onSubmit={saveRecurringExpense}>
         <label>Descrição<input name="description" placeholder="Ex.: Internet" defaultValue={editingRecurringExpense?.description || ""} autoFocus required/></label>
         <div className="form-row"><label>Valor<input name="amount" type="number" min="0.01" step="0.01" defaultValue={editingRecurringExpense?.amount || ""} placeholder="R$ 0,00" required/></label><label>Dia de cobrança<input name="day" type="number" min="1" max="31" step="1" defaultValue={editingRecurringExpense?.day || 1} required/></label></div>
         <label>Pago com<select name="source" defaultValue={editingRecurringExpense?.source || "salary"}><option value="salary">Salário</option><option value="meal">Vale-alimentação</option></select></label>
         <label>Começar<select name="startsIn" defaultValue={editingRecurringExpense?.startsInMonth || month}><option value={month}>Neste mês</option><option value={shiftMonth(month, 1)}>Próximo mês</option></select></label>
-        <CategorySelect defaultValue={editingRecurringExpense?.category || "Casa"}/>
+        <CategorySelect categories={categoryOptions} defaultValue={editingRecurringExpense?.category || "Casa"}/>
         <button className="primary-button" type="submit">{editingRecurringExpense ? "Salvar gasto fixo" : "Adicionar gasto fixo"}</button>
       </form></Modal>}
       {modal === "planned" && <Modal title={editingPlanned ? "Editar produto" : "Adicionar produto"} subtitle="Cole o link da loja e simule como essa compra cabe no seu orçamento." onClose={closePlannedModal}><form onSubmit={savePlanned}>
@@ -961,7 +1093,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
         {Number(productAmount) > 0 && <div className="installment-simulation"><span>{productInstallments === 1 ? "Pagamento à vista" : `${productInstallments} parcelas de`}</span><strong>{money.format(Number(productAmount) / productInstallments)}</strong><small>{productInstallments === 1 ? "valor debitado deste mês" : `ao clicar em Comprei, as parcelas serão lançadas até ${labelMonth(shiftMonth(month, productInstallments - 1))} · total de ${money.format(Number(productAmount))}`}</small></div>}
         <label>Quando você pretende comprar?<select name="timing" value={productTiming} onChange={(event) => setProductTiming(event.target.value === "future" ? "future" : "current")}><option value="current">Neste mês — descontar do saldo</option><option value="future">No futuro — não descontar agora</option></select></label>
         {planError && <div className="form-error">{planError}</div>}
-        <label>Categoria<select name="category" value={productCategory} onChange={(event) => setProductCategory(event.target.value as Category)}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label><button className="primary-button" type="submit" disabled={savingPlan}>{savingPlan ? "Salvando imagem..." : editingPlanned ? "Salvar alterações" : "Adicionar ao planejamento"}</button>
+        <label>Categoria<select name="category" value={productCategory} onChange={(event) => setProductCategory(event.target.value as Category)}>{categoryOptions.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label><button className="primary-button" type="submit" disabled={savingPlan}>{savingPlan ? "Salvando imagem..." : editingPlanned ? "Salvar alterações" : "Adicionar ao planejamento"}</button>
       </form></Modal>}
     </div>
   );
