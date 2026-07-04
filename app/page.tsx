@@ -633,14 +633,14 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
             <div className="card-heading"><span className="card-icon meal"><Icon name="meal"/></span><span>Vale-alimentação</span><button onClick={() => setModal("meal")} aria-label="Editar vale-alimentação"><Icon name="pencil" size={17}/></button></div>
             <strong>{money.format(mealAvailable)}</strong><small>{mealSpent > 0 ? `${money.format(mealSpent)} utilizados` : "Saldo disponível no benefício"}</small>
           </article>}
-          {view === "overview" && <article className="summary-card">
+          {view === "overview" && <Link className="summary-card summary-card-link" href="/gastos">
             <div className="card-heading"><span className="card-icon coral"><Icon name="arrowUp"/></span><span>Gastos realizados</span></div>
             <strong>{money.format(spent)}</strong><small>{data.expenses.length} {data.expenses.length === 1 ? "lançamento" : "lançamentos"}</small>
-          </article>}
-          <article className="summary-card">
+          </Link>}
+          <Link className="summary-card summary-card-link" href="/planejamento">
             <div className="card-heading"><span className="card-icon purple"><Icon name="cart"/></span><span>Compras planejadas</span></div>
             <strong>{money.format(plannedThisMonth)}</strong><small>{planned > 0 ? `${money.format(planned)} em compras no total` : "Nenhum valor reservado neste mês"}</small>
-          </article>
+          </Link>
           </>}
           {view === "expenses" && <article className="summary-card expense-total-card">
             <div className="card-heading"><span className="card-icon coral"><Icon name="arrowUp"/></span><span>Gastos realizados</span><span className="summary-percentage">{Math.round(spentPercent)}% do salário</span></div>
