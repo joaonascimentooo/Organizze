@@ -1,4 +1,4 @@
-import { Category, emptyMonth, IncomeChange, MonthData, PlannedPurchase } from "@/features/finance/types";
+import { Category, emptyMonth, IncomeChange, MonthData, PlannedPurchase, RecurringExpense } from "@/features/finance/types";
 
 export function installmentAmounts(total: number, count: number) {
   const totalInCents = Math.round(total * 100);
@@ -33,6 +33,22 @@ export function spentTotal(data: MonthData) {
 
 export function categoryTotal(data: MonthData, category: Category) {
   return data.expenses.filter((item) => item.category === category).reduce((total, item) => total + item.amount, 0);
+}
+
+export function recurringExpensesForMonth(items: RecurringExpense[], month: string) {
+  return items.filter((item) => item.startsInMonth <= month && !item.skippedMonths?.includes(month));
+}
+
+export function recurringExpenseTotal(items: RecurringExpense[], month: string, source?: "salary" | "meal") {
+  return recurringExpensesForMonth(items, month)
+    .filter((item) => !source || (item.source ?? "salary") === source)
+    .reduce((total, item) => total + item.amount, 0);
+}
+
+export function recurringCategoryTotal(items: RecurringExpense[], month: string, category: Category) {
+  return recurringExpensesForMonth(items, month)
+    .filter((item) => item.category === category)
+    .reduce((total, item) => total + item.amount, 0);
 }
 
 export function plannedReserve(items: PlannedPurchase[]) {

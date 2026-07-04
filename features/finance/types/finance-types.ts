@@ -12,6 +12,17 @@ export type Expense = {
   installmentCount?: number;
 };
 
+export type RecurringExpense = {
+  id: string;
+  description: string;
+  amount: number;
+  category: Category;
+  source?: "salary" | "meal";
+  day: number;
+  startsInMonth: string;
+  skippedMonths?: string[];
+};
+
 export type PlannedPurchase = {
   id: string;
   description: string;
@@ -47,6 +58,10 @@ export type IncomeChange = {
 export type IncomePreferences = {
   salary: IncomeChange[];
   mealAllowance: IncomeChange[];
+};
+
+export type RecurringExpensesData = {
+  items: RecurringExpense[];
 };
 
 export const emptyMonth = (): MonthData => ({ salary: 0, mealAllowance: 0, expenses: [], planned: [] });
