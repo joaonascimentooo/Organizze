@@ -886,8 +886,10 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
 
             <article className="panel settings-panel settings-recurring-panel">
               <div className="settings-heading"><span className="settings-icon"><Icon name="arrowUp"/></span><div><span className="eyebrow">GASTOS RECORRENTES</span><h2>Fixos de todo mês</h2><p>Aluguel, internet, academia, assinaturas e outras contas entram automaticamente no saldo.</p></div></div>
-              <div className="recurring-summary"><strong>{money.format(recurringSpent)}</strong><span>{activeRecurringExpenses.length} ativos em {labelMonth(month)}</span></div>
-              <button className="secondary-button" type="button" onClick={openRecurringExpenseModal}><Icon name="plus" size={17}/>Adicionar gasto fixo</button>
+              <div className="recurring-toolbar">
+                <div className="recurring-summary"><strong>{money.format(recurringSpent)}</strong><span>{activeRecurringExpenses.length} ativos em {labelMonth(month)}</span></div>
+                <button className="secondary-button" type="button" onClick={openRecurringExpenseModal}><Icon name="plus" size={17}/>Adicionar gasto fixo</button>
+              </div>
               {recurringExpenses.length === 0 ? <div className="settings-empty">Nenhum gasto fixo cadastrado.</div> :
                 <div className="recurring-list">{recurringExpenses.map((item) => {
                   const skipped = item.skippedMonths?.includes(month);
@@ -917,8 +919,10 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
               {profilePhotoError && <div className="form-error profile-photo-error">{profilePhotoError}</div>}
               <div className="settings-heading"><span className="settings-icon"><Icon name="cloud"/></span><div><span className="eyebrow">CONTA E SINCRONIZAÇÃO</span><h2>{cloudEnabled ? "Dados protegidos na nuvem" : "Dados neste dispositivo"}</h2><p>{cloudEnabled ? "Suas alterações são sincronizadas automaticamente." : "O modo local mantém tudo salvo apenas neste navegador."}</p></div></div>
               <div className="account-details"><div><span>Perfil</span><strong>{user?.displayName || "Modo local"}</strong></div><div><span>E-mail</span><strong>{user?.email || "Não conectado"}</strong></div><div><span>Status</span><strong className="sync-status"><i/>{cloudEnabled ? "Sincronizado" : "Armazenamento local"}</strong></div></div>
-              <button className="secondary-button" type="button" onClick={toggleTheme}><Icon name={theme === "dark" ? "sun" : "moon"} size={17}/>{theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}</button>
-              {user && <button className="secondary-button" onClick={signOut}><Icon name="logout" size={17}/>Sair da conta</button>}
+              <div className="account-actions">
+                <button className="secondary-button" type="button" onClick={toggleTheme}><Icon name={theme === "dark" ? "sun" : "moon"} size={17}/>{theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}</button>
+                {user && <button className="secondary-button" onClick={signOut}><Icon name="logout" size={17}/>Sair da conta</button>}
+              </div>
             </article>
 
             <article className="panel settings-panel settings-data-panel">
