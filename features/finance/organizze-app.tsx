@@ -4,10 +4,10 @@ import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
-import { categoryTotal, installmentAmounts, monthDataFor, monthMealAllowance, monthSalary, plannedReserve, recurringCategoryTotal, recurringExpensesForMonth, recurringExpenseTotal, spentFromSalary, spentTotal } from "@/features/finance/domain/finance-calculations";
+import { categoryTotal, installmentAmounts, monthDataFor, monthMealAllowance, monthSalary, plannedReserve, recurringCategoryTotal, recurringExpensesForMonth, recurringExpenseTotal, savingsGoalsForMonth, savingsReserveTotal, spentFromSalary, spentTotal } from "@/features/finance/domain/finance-calculations";
 import { installmentDate, labelMonth, monthKey, shiftMonth } from "@/features/finance/domain/months";
 import { useFinances } from "@/features/finance/hooks/use-finances";
-import { Category, CategoryDefinition, defaultCategories, emptyMonth, Expense, PlannedPurchase, RecurringExpense } from "@/features/finance/types";
+import { Category, CategoryDefinition, defaultCategories, emptyMonth, Expense, PlannedPurchase, RecurringExpense, SavingsGoal } from "@/features/finance/types";
 import { deleteProductImage, loadProductImages, optimizeProductImage, saveProductImage, validateProductImage } from "@/features/planning";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -133,10 +133,11 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const reduceMotion = useReducedMotion();
   const [month, setMonth] = useState(initialSelectedMonth);
   const [theme, setTheme] = useState<ThemeMode>(initialSelectedTheme);
-  const [modal, setModal] = useState<"salary" | "meal" | "expense" | "planned" | "recurringExpense" | null>(null);
+  const [modal, setModal] = useState<"salary" | "meal" | "expense" | "planned" | "recurringExpense" | "savingsGoal" | null>(null);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [editingPlanned, setEditingPlanned] = useState<PlannedPurchase | null>(null);
   const [editingRecurringExpense, setEditingRecurringExpense] = useState<RecurringExpense | null>(null);
+  const [editingSavingsGoal, setEditingSavingsGoal] = useState<SavingsGoal | null>(null);
   const [expenseSort, setExpenseSort] = useState<"recent" | "highest" | "lowest">("recent");
   const [expenseCategory, setExpenseCategory] = useState<Category | "Todas">("Todas");
   const [expenseCategorySearch, setExpenseCategorySearch] = useState("");
@@ -157,7 +158,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const [profilePhotoError, setProfilePhotoError] = useState("");
   const [storedProductImages, setStoredProductImages] = useState<Record<string, string>>({});
   const [productPreview, setProductPreview] = useState<{ imageUrl: string; loading: boolean; message: string }>({ imageUrl: "", loading: false, message: "" });
-  const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, categoryDefinitions, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateCategoryDefinitions, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
+  const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, savingsGoals, categoryDefinitions, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateSavingsGoals, updateCategoryDefinitions, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
 
   useEffect(() => {
     window.localStorage.setItem(selectedMonthKey, month);
@@ -220,9 +221,12 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const plannedForFuture = useMemo(() => plannedPurchases
     .filter((item) => item.timing === "future")
     .reduce((total, item) => total + item.amount, 0), [plannedPurchases]);
+  const activeSavingsGoals = useMemo(() => savingsGoalsForMonth(savingsGoals, month), [month, savingsGoals]);
+  const reservedForGoals = useMemo(() => savingsReserveTotal(savingsGoals, month), [month, savingsGoals]);
+  const savingsTargetTotal = useMemo(() => savingsGoals.reduce((total, item) => total + (item.targetAmount || 0), 0), [savingsGoals]);
   const mealAvailable = mealAllowance - mealSpent;
-  const available = salary - salarySpent - plannedThisMonth;
-  const committedPercent = salary > 0 ? Math.min(((salarySpent + plannedThisMonth) / salary) * 100, 100) : 0;
+  const available = salary - salarySpent - plannedThisMonth - reservedForGoals;
+  const committedPercent = salary > 0 ? Math.min(((salarySpent + plannedThisMonth + reservedForGoals) / salary) * 100, 100) : 0;
   const spentPercent = salary > 0 ? Math.min((salarySpent / salary) * 100, 100) : 0;
   const expensesByCategory = useMemo(() => categoryOptions
     .map((category) => ({
@@ -265,9 +269,10 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     .sort((a, b) => b.amount - a.amount), [categoryOptions, data.expenses, month, recurringExpenses]);
   const overviewLegendItems = useMemo(() => [
     ...overviewCategoryItems,
-    ...(plannedThisMonth > 0 ? [{ id: "planned", label: "Reservado", color: "#9d87e8", icon: "cart", amount: plannedThisMonth }] : []),
+    ...(plannedThisMonth > 0 ? [{ id: "planned", label: "Compras", color: "#9d87e8", icon: "cart", amount: plannedThisMonth }] : []),
+    ...(reservedForGoals > 0 ? [{ id: "savings", label: "Reservas", color: "#6f96d4", icon: "target", amount: reservedForGoals }] : []),
     ...(Math.max(available, 0) > 0 ? [{ id: "free", label: "Saldo livre", color: "#dfff75", icon: "wallet", amount: Math.max(available, 0) }] : []),
-  ], [available, overviewCategoryItems, plannedThisMonth]);
+  ], [available, overviewCategoryItems, plannedThisMonth, reservedForGoals]);
   const overviewDonutBackground = useMemo(() => {
     if (salary <= 0 || overviewLegendItems.length === 0) return undefined;
     let cursor = 0;
@@ -311,8 +316,9 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       const monthSpent = spentTotal(monthData) + monthRecurringSpent;
       const monthSalarySpent = spentFromSalary(monthData) + recurringExpenseTotal(recurringExpenses, itemMonth, "salary");
       const monthPlanned = plannedReserve(monthData.planned);
-      const monthAvailable = baseSalary - monthSalarySpent - monthPlanned;
-      const hasData = monthSpent > 0 || monthData.planned.length > 0 || baseSalary > 0 || baseMeal > 0;
+      const monthSavings = savingsReserveTotal(savingsGoals, itemMonth);
+      const monthAvailable = baseSalary - monthSalarySpent - monthPlanned - monthSavings;
+      const hasData = monthSpent > 0 || monthData.planned.length > 0 || monthSavings > 0 || baseSalary > 0 || baseMeal > 0;
       return { month: itemMonth, spent: monthSpent, available: monthAvailable, hasData };
     });
     const activeMonths = monthSummaries.filter((item) => item.hasData);
@@ -339,7 +345,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       monthSummaries,
       chartMax,
     };
-  }, [categoryOptions, data, futurePlanned, incomePreferences, month, monthlyHistory, recurringExpenses]);
+  }, [categoryOptions, data, futurePlanned, incomePreferences, month, monthlyHistory, recurringExpenses, savingsGoals]);
   const visibleExpenses = useMemo<ExpenseListItem[]>(() => {
     const items: ExpenseListItem[] = [
       ...data.expenses.map((item) => ({ ...item, kind: "manual" as const })),
@@ -437,7 +443,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   }
 
   function clearCurrentMonth() {
-    const confirmed = window.confirm(`Apagar gastos manuais, planejamentos e ajustes exclusivos de ${labelMonth(month)}? A renda e os gastos recorrentes continuarão ativos.`);
+    const confirmed = window.confirm(`Apagar gastos manuais, planejamentos e ajustes exclusivos de ${labelMonth(month)}? A renda, os gastos recorrentes e as reservas continuarão ativos.`);
     if (!confirmed) return;
     for (const item of data.planned) void deleteProductImage(user?.uid ?? null, item.imageId);
     update(() => emptyMonth());
@@ -558,6 +564,54 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       if (skippedMonths.has(month)) skippedMonths.delete(month);
       else skippedMonths.add(month);
       return { ...entry, skippedMonths: Array.from(skippedMonths).sort() };
+    }));
+  }
+
+  function saveSavingsGoal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const targetAmount = Number(form.get("targetAmount")) || 0;
+    const item: SavingsGoal = {
+      id: editingSavingsGoal?.id ?? crypto.randomUUID(),
+      name: String(form.get("name") || "").trim(),
+      monthlyAmount: Number(form.get("monthlyAmount")) || 0,
+      startsInMonth: String(form.get("startsIn") || month),
+      pausedMonths: editingSavingsGoal?.pausedMonths ?? [],
+    };
+    if (targetAmount > 0) item.targetAmount = targetAmount;
+    updateSavingsGoals((current) => {
+      if (!editingSavingsGoal) return [item, ...current];
+      return current.map((entry) => entry.id === item.id ? item : entry);
+    });
+    closeSavingsGoalModal();
+  }
+
+  function openSavingsGoalModal() {
+    setEditingSavingsGoal(null);
+    setModal("savingsGoal");
+  }
+
+  function openEditSavingsGoalModal(item: SavingsGoal) {
+    setEditingSavingsGoal(item);
+    setModal("savingsGoal");
+  }
+
+  function closeSavingsGoalModal() {
+    setModal(null);
+    setEditingSavingsGoal(null);
+  }
+
+  function removeSavingsGoal(item: SavingsGoal) {
+    updateSavingsGoals((current) => current.filter((entry) => entry.id !== item.id));
+  }
+
+  function toggleSavingsGoalMonth(item: SavingsGoal) {
+    updateSavingsGoals((current) => current.map((entry) => {
+      if (entry.id !== item.id) return entry;
+      const pausedMonths = new Set(entry.pausedMonths ?? []);
+      if (pausedMonths.has(month)) pausedMonths.delete(month);
+      else pausedMonths.add(month);
+      return { ...entry, pausedMonths: Array.from(pausedMonths).sort() };
     }));
   }
 
@@ -715,7 +769,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       const optimizedImage = await optimizeProductImage(file);
       await updateProfilePhoto(optimizedImage);
     } catch (error) {
-      setProfilePhotoError(error instanceof Error ? error.message : "NÃ£o foi possÃ­vel salvar a foto.");
+      setProfilePhotoError(error instanceof Error ? error.message : "Não foi possível salvar a foto.");
     } finally {
       setSavingProfilePhoto(false);
     }
@@ -727,7 +781,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     try {
       await updateProfilePhoto(null);
     } catch {
-      setProfilePhotoError("NÃ£o foi possÃ­vel remover a foto.");
+      setProfilePhotoError("Não foi possível remover a foto.");
     } finally {
       setSavingProfilePhoto(false);
     }
@@ -860,6 +914,10 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
             <div className="card-heading"><span className="card-icon purple"><Icon name="cart"/></span><span>Compras planejadas</span></div>
             <strong>{money.format(plannedThisMonth)}</strong><small>{planned > 0 ? `${money.format(planned)} em compras no total` : "Nenhum valor reservado neste mês"}</small>
           </Link>
+          {view === "overview" && <Link className="summary-card summary-card-link" href="/planejamento">
+            <div className="card-heading"><span className="card-icon savings"><Icon name="target"/></span><span>Reservas e objetivos</span></div>
+            <strong>{money.format(reservedForGoals)}</strong><small>{activeSavingsGoals.length > 0 ? `${activeSavingsGoals.length} ativos neste mês` : "Nenhum objetivo ativo"}</small>
+          </Link>}
           </>}
           {view === "expenses" && <article className="summary-card expense-total-card">
             <div className="card-heading"><span className="card-icon coral"><Icon name="arrowUp"/></span><span>Gastos realizados</span><span className="summary-percentage">{Math.round(spentPercent)}% do salário</span></div>
@@ -867,7 +925,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
           </article>}
           <article className={`summary-card available-card ${available < 0 ? "negative" : ""}`}>
             <div className="card-heading"><span>Saldo livre</span><span className="live-dot">AGORA</span></div>
-            <strong>{money.format(available)}</strong><small>Depois dos gastos do salário e planos</small>
+            <strong>{money.format(available)}</strong><small>Depois dos gastos, planos e reservas</small>
           </article>
         </section>}
 
@@ -904,7 +962,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
               ))}
               <i style={{ left: `${committedPercent}%` }}/>
             </div>
-            <p className="helper-text">{salary === 0 ? "Comece registrando seu salário para visualizar a distribuição do mês." : available >= 0 ? `Você ainda tem ${money.format(available)} livres para este mês.` : `Seu planejamento ultrapassou o salário em ${money.format(Math.abs(available))}.`}</p>
+            <p className="helper-text">{salary === 0 ? "Comece registrando seu salário para visualizar a distribuição do mês." : available >= 0 ? `Você ainda tem ${money.format(available)} livres para este mês depois das reservas.` : `Seus compromissos ultrapassaram o salário em ${money.format(Math.abs(available))}.`}</p>
           </article>
 
           <article className="panel comparison-panel">
@@ -948,6 +1006,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
             <span className="eyebrow">ATALHOS</span><h2>O que vamos anotar?</h2>
             <button className="quick-action" onClick={openExpenseModal}><span className="card-icon coral"><Icon name="plus"/></span><span><strong>Novo gasto</strong><small>Registre o que já saiu</small></span><Icon name="chevronRight"/></button>
             <button className="quick-action" onClick={openPlannedModal}><span className="card-icon purple"><Icon name="cart"/></span><span><strong>Planejar compra</strong><small>Reserve antes de gastar</small></span><Icon name="chevronRight"/></button>
+            <button className="quick-action" onClick={openSavingsGoalModal}><span className="card-icon savings"><Icon name="target"/></span><span><strong>Novo objetivo</strong><small>Separe dinheiro do saldo livre</small></span><Icon name="chevronRight"/></button>
           </article>
           </>}
 
@@ -992,7 +1051,31 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
           </article>
           </>}
 
-          {view === "planning" && <article className="panel planning-panel" id="planejados">
+          {view === "planning" && <>
+          <article className="panel savings-panel" id="reservas">
+            <div className="panel-heading"><div><span className="eyebrow">RESERVA/OBJETIVO</span><h2>Dinheiro que não fica livre</h2></div><button className="text-button add-plan-button" onClick={openSavingsGoalModal}><Icon name="plus" size={18}/>Adicionar objetivo</button></div>
+            <p className="planning-intro">Defina quanto vai guardar por mês. A reserva continua nos próximos meses e sai do saldo livre junto com gastos e compras planejadas.</p>
+            <div className="savings-overview">
+              <div><span>Reservado em {labelMonth(month)}</span><strong>{money.format(reservedForGoals)}</strong><small>{activeSavingsGoals.length} {activeSavingsGoals.length === 1 ? "objetivo ativo" : "objetivos ativos"}</small></div>
+              <div><span>Metas cadastradas</span><strong>{savingsTargetTotal > 0 ? money.format(savingsTargetTotal) : "Sem meta final"}</strong><small>{savingsGoals.length} no total</small></div>
+            </div>
+            {savingsGoals.length === 0 ? <Empty icon="target" title="Nenhuma reserva ainda" text="Crie uma reserva mensal para viagem, emergência ou qualquer objetivo." action="Adicionar objetivo" onClick={openSavingsGoalModal}/> :
+              <div className="savings-list">{savingsGoals.map((item) => {
+                const paused = item.pausedMonths?.includes(month);
+                const active = item.startsInMonth <= month && !paused;
+                const monthsToTarget = item.targetAmount ? Math.ceil(item.targetAmount / item.monthlyAmount) : null;
+                return <div className={`savings-row ${!active ? "inactive" : ""}`} key={item.id}>
+                  <span className="category-icon savings-icon"><Icon name="target" size={17}/></span>
+                  <div><strong>{item.name}</strong><small>{money.format(item.monthlyAmount)} por mês{item.targetAmount ? ` - meta de ${money.format(item.targetAmount)}` : ""}{monthsToTarget ? ` - cerca de ${monthsToTarget} meses` : ""}{paused ? " - pausado neste mês" : item.startsInMonth > month ? ` - começa em ${labelMonth(item.startsInMonth)}` : " - continua nos próximos meses"}</small></div>
+                  <b>{active ? `- ${money.format(item.monthlyAmount)}` : money.format(0)}</b>
+                  <button className="icon-button" aria-label={paused ? "Ativar neste mês" : "Pausar neste mês"} title={paused ? "Ativar neste mês" : "Pausar neste mês"} onClick={() => toggleSavingsGoalMonth(item)} disabled={item.startsInMonth > month}><Icon name="check" size={16}/></button>
+                  <button className="icon-button" aria-label="Editar objetivo" onClick={() => openEditSavingsGoalModal(item)}><Icon name="pencil" size={16}/></button>
+                  <button className="icon-button" aria-label="Excluir objetivo" onClick={() => removeSavingsGoal(item)}><Icon name="trash" size={16}/></button>
+                </div>;
+              })}</div>}
+          </article>
+
+          <article className="panel planning-panel" id="planejados">
             <div className="panel-heading"><div><span className="eyebrow">LISTA DE DESEJOS</span><h2>O que você quer comprar</h2></div><button className="text-button add-plan-button" onClick={openPlannedModal}><Icon name="plus" size={18}/>Adicionar produto</button></div>
             <p className="planning-intro">Compare o impacto no orçamento antes de decidir. O valor parcelado é calculado automaticamente.</p>
             {plannedPurchases.length === 0 ? <Empty icon="target" title="Sua lista está esperando uma ideia" text="Cole o link de um produto para visualizar preço, imagem e parcelamento em um só lugar." action="Adicionar primeiro produto" onClick={openPlannedModal}/> :
@@ -1022,7 +1105,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
                 </article>;
               })}</div>}
           </article>
-          }
+          </>}
 
           {view === "settings" && <div className="settings-grid">
             <article className="panel settings-panel settings-finance-panel">
@@ -1110,8 +1193,8 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
             </article>
 
             <article className="panel settings-panel settings-data-panel">
-              <div className="settings-heading"><span className="settings-icon danger"><Icon name="trash"/></span><div><span className="eyebrow">DADOS DO MÊS</span><h2>Gerenciar {labelMonth(month)}</h2><p>A renda recorrente, os gastos fixos e as compras futuras globais não serão removidos.</p></div></div>
-              <div className="month-data-summary"><div><strong>{data.expenses.length}</strong><span>gastos manuais</span></div><div><strong>{activeRecurringExpenses.length}</strong><span>gastos fixos</span></div><div><strong>{data.planned.length}</strong><span>planos deste mês</span></div><div><strong>{futurePlanned.length}</strong><span>compras futuras</span></div></div>
+              <div className="settings-heading"><span className="settings-icon danger"><Icon name="trash"/></span><div><span className="eyebrow">DADOS DO MÊS</span><h2>Gerenciar {labelMonth(month)}</h2><p>A renda recorrente, os gastos fixos, reservas e compras futuras globais não serão removidos.</p></div></div>
+              <div className="month-data-summary"><div><strong>{data.expenses.length}</strong><span>gastos manuais</span></div><div><strong>{activeRecurringExpenses.length}</strong><span>gastos fixos</span></div><div><strong>{activeSavingsGoals.length}</strong><span>reservas ativas</span></div><div><strong>{data.planned.length}</strong><span>planos deste mês</span></div><div><strong>{futurePlanned.length}</strong><span>compras futuras</span></div></div>
               <button className="danger-button" type="button" onClick={clearCurrentMonth} disabled={data.salary === 0 && data.mealAllowance === 0 && data.salaryOverride === undefined && data.mealAllowanceOverride === undefined && data.expenses.length === 0 && data.planned.length === 0}><Icon name="trash" size={17}/>Limpar dados deste mês</button>
             </article>
           </div>}
@@ -1130,6 +1213,12 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
         <label>Começar<select name="startsIn" defaultValue={editingRecurringExpense?.startsInMonth || month}><option value={month}>Neste mês</option><option value={shiftMonth(month, 1)}>Próximo mês</option></select></label>
         <CategorySelect categories={categoryOptions} defaultValue={editingRecurringExpense?.category || "Casa"}/>
         <button className="primary-button" type="submit">{editingRecurringExpense ? "Salvar gasto fixo" : "Adicionar gasto fixo"}</button>
+      </form></Modal>}
+      {modal === "savingsGoal" && <Modal title={editingSavingsGoal ? "Editar objetivo" : "Nova reserva/objetivo"} subtitle="Separe uma quantia mensal para ela deixar de aparecer como saldo livre." onClose={closeSavingsGoalModal}><form onSubmit={saveSavingsGoal}>
+        <label>Nome do objetivo<input name="name" placeholder="Ex.: Viagem, reserva de emergência" defaultValue={editingSavingsGoal?.name || ""} autoFocus required maxLength={80}/></label>
+        <div className="form-row"><label>Guardar por mês<input name="monthlyAmount" type="number" min="0.01" step="0.01" defaultValue={editingSavingsGoal?.monthlyAmount || ""} placeholder="R$ 0,00" required/></label><label>Meta total opcional<input name="targetAmount" type="number" min="0" step="0.01" defaultValue={editingSavingsGoal?.targetAmount || ""} placeholder="R$ 0,00"/></label></div>
+        <label>Começar<select name="startsIn" defaultValue={editingSavingsGoal?.startsInMonth || month}><option value={month}>Neste mês</option><option value={shiftMonth(month, 1)}>Próximo mês</option></select></label>
+        <button className="primary-button" type="submit">{editingSavingsGoal ? "Salvar objetivo" : "Adicionar objetivo"}</button>
       </form></Modal>}
       {modal === "planned" && <Modal title={editingPlanned ? "Editar produto" : "Adicionar produto"} subtitle="Cole o link da loja e simule como essa compra cabe no seu orçamento." onClose={closePlannedModal}><form onSubmit={savePlanned}>
         <div className="product-link-field"><label>Link do produto<input name="productUrl" type="url" value={productLink} onChange={(event) => { setProductLink(event.target.value); setProductPreview({ imageUrl: "", loading: false, message: "" }); }} onBlur={() => productLink && void loadProductPreview()} placeholder="https://shopee.com.br/..." autoFocus/></label><button type="button" onClick={() => void loadProductPreview()} disabled={productPreview.loading}>{productPreview.loading ? "Buscando..." : "Buscar prévia"}</button></div>

@@ -30,6 +30,15 @@ export type RecurringExpense = {
   skippedMonths?: string[];
 };
 
+export type SavingsGoal = {
+  id: string;
+  name: string;
+  monthlyAmount: number;
+  targetAmount?: number;
+  startsInMonth: string;
+  pausedMonths?: string[];
+};
+
 export type PlannedPurchase = {
   id: string;
   description: string;
@@ -69,6 +78,10 @@ export type IncomePreferences = {
 
 export type RecurringExpensesData = {
   items: RecurringExpense[];
+};
+
+export type SavingsGoalsData = {
+  items: SavingsGoal[];
 };
 
 export type CategoriesData = {
