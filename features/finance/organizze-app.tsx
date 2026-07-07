@@ -268,10 +268,10 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     .filter((item) => item.amount > 0)
     .sort((a, b) => b.amount - a.amount), [categoryOptions, data.expenses, month, recurringExpenses]);
   const overviewLegendItems = useMemo(() => [
+    ...(Math.max(available, 0) > 0 ? [{ id: "free", label: "Saldo livre", color: "#dfff75", icon: "wallet", amount: Math.max(available, 0) }] : []),
     ...overviewCategoryItems,
     ...(plannedThisMonth > 0 ? [{ id: "planned", label: "Compras", color: "#9d87e8", icon: "cart", amount: plannedThisMonth }] : []),
     ...(reservedForGoals > 0 ? [{ id: "savings", label: "Reservas", color: "#6f96d4", icon: "target", amount: reservedForGoals }] : []),
-    ...(Math.max(available, 0) > 0 ? [{ id: "free", label: "Saldo livre", color: "#dfff75", icon: "wallet", amount: Math.max(available, 0) }] : []),
   ], [available, overviewCategoryItems, plannedThisMonth, reservedForGoals]);
   const overviewDonutBackground = useMemo(() => {
     if (salary <= 0 || overviewLegendItems.length === 0) return undefined;
