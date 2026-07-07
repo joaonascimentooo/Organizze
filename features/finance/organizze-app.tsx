@@ -14,8 +14,25 @@ const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" });
 const selectedMonthKey = "organizze:selected-month";
 const selectedThemeKey = "organizze:theme";
+const onboardingKey = "organizze:onboarding-complete";
 type ThemeMode = "light" | "dark";
 type ExpenseListItem = ({ kind: "manual" } & Expense) | ({ kind: "recurring"; date: string } & RecurringExpense);
+type OnboardingStep = "income" | "fixed" | "categories" | "reserve";
+
+const onboardingSteps: Array<{ id: OnboardingStep; label: string }> = [
+  { id: "income", label: "Renda" },
+  { id: "fixed", label: "Fixos" },
+  { id: "categories", label: "Categorias" },
+  { id: "reserve", label: "Reserva" },
+];
+
+const onboardingCategoryPresets: CategoryDefinition[] = [
+  { id: "custom-mercado", name: "Mercado", color: "#e6a43a", icon: "meal" },
+  { id: "custom-assinaturas", name: "Assinaturas", color: "#9d87e8", icon: "sparkle" },
+  { id: "custom-estudos", name: "Estudos", color: "#6f96d4", icon: "tag" },
+  { id: "custom-pets", name: "Pets", color: "#df7188", icon: "heart" },
+  { id: "custom-viagens", name: "Viagens", color: "#2d674f", icon: "car" },
+];
 
 function initialSelectedMonth() {
   if (typeof window === "undefined") return monthKey();
@@ -157,6 +174,8 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const [savingProfilePhoto, setSavingProfilePhoto] = useState(false);
   const [profilePhotoError, setProfilePhotoError] = useState("");
   const [storedProductImages, setStoredProductImages] = useState<Record<string, string>>({});
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>("income");
   const [productPreview, setProductPreview] = useState<{ imageUrl: string; loading: boolean; message: string }>({ imageUrl: "", loading: false, message: "" });
   const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, savingsGoals, categoryDefinitions, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateSavingsGoals, updateCategoryDefinitions, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
 
@@ -168,6 +187,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem(selectedThemeKey, theme);
   }, [theme]);
+
   const plannedPurchases = useMemo(() => {
     const currentIds = new Set(data.planned.map((item) => item.id));
     return [
@@ -206,6 +226,16 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
 
   const salary = data.salaryOverride ?? (data.salary > 0 ? data.salary : recurringSalary);
   const mealAllowance = data.mealAllowanceOverride ?? (data.mealAllowance > 0 ? data.mealAllowance : recurringMealAllowance);
+
+  useEffect(() => {
+    if (loading || (cloudEnabled && !authReady)) return;
+    const alreadyCompleted = window.localStorage.getItem(onboardingKey) === "done";
+    const hasSetup = salary > 0 || mealAllowance > 0 || recurringExpenses.length > 0 || savingsGoals.length > 0 || data.expenses.length > 0 || data.planned.length > 0;
+    if (alreadyCompleted || hasSetup) return;
+    const timer = window.setTimeout(() => setOnboardingOpen(true), 0);
+    return () => window.clearTimeout(timer);
+  }, [authReady, cloudEnabled, data.expenses.length, data.planned.length, loading, mealAllowance, recurringExpenses.length, salary, savingsGoals.length]);
+
   const activeRecurringExpenses = useMemo(() => recurringExpensesForMonth(recurringExpenses, month), [month, recurringExpenses]);
   const recurringSpent = useMemo(() => recurringExpenseTotal(recurringExpenses, month), [month, recurringExpenses]);
   const recurringSalarySpent = useMemo(() => recurringExpenseTotal(recurringExpenses, month, "salary"), [month, recurringExpenses]);
@@ -372,7 +402,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   }, [plannedPurchases, user?.uid]);
 
   useEffect(() => {
-    if (!modal) return;
+    if (!modal && !onboardingOpen) return;
     const previousBodyOverflow = document.body.style.overflow;
     const previousHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = "hidden";
@@ -381,7 +411,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       document.body.style.overflow = previousBodyOverflow;
       document.documentElement.style.overflow = previousHtmlOverflow;
     };
-  }, [modal]);
+  }, [modal, onboardingOpen]);
   const pageHeading = {
     overview: { eyebrow: "PAINEL FINANCEIRO", title: "Olá, vamos organizar?", description: "Seu dinheiro fica mais leve quando cada real tem um lugar." },
     expenses: { eyebrow: "MEUS GASTOS", title: "Tudo o que saiu, em um só lugar", description: "Acompanhe cada gasto do mês e mantenha seu saldo sob controle." },
@@ -440,6 +470,95 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       delete next.mealAllowanceOverride;
       return next;
     });
+  }
+
+  function openOnboarding() {
+    setOnboardingStep("income");
+    setOnboardingOpen(true);
+  }
+
+  function closeOnboarding(complete = false) {
+    if (complete) window.localStorage.setItem(onboardingKey, "done");
+    setOnboardingOpen(false);
+    setOnboardingStep("income");
+  }
+
+  function goToNextOnboardingStep() {
+    const index = onboardingSteps.findIndex((step) => step.id === onboardingStep);
+    const nextStep = onboardingSteps[index + 1]?.id;
+    if (nextStep) setOnboardingStep(nextStep);
+    else closeOnboarding(true);
+  }
+
+  function saveOnboardingIncome(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const nextSalary = Number(form.get("salary")) || 0;
+    const nextMealAllowance = Number(form.get("mealAllowance")) || 0;
+    updateRecurringIncome("salary", nextSalary, month);
+    updateRecurringIncome("mealAllowance", nextMealAllowance, month);
+    update((current) => {
+      const next = { ...current, salary: 0, mealAllowance: 0 };
+      delete next.salaryOverride;
+      delete next.mealAllowanceOverride;
+      return next;
+    });
+    goToNextOnboardingStep();
+  }
+
+  function saveOnboardingFixed(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const entries = [1, 2].map((index): RecurringExpense | null => {
+      const description = String(form.get(`fixed-${index}-description`) || "").trim();
+      const amount = Number(form.get(`fixed-${index}-amount`)) || 0;
+      if (!description || amount <= 0) return null;
+      return {
+        id: crypto.randomUUID(),
+        description,
+        amount,
+        category: String(form.get(`fixed-${index}-category`) || "Casa") as Category,
+        source: form.get(`fixed-${index}-source`) === "meal" ? "meal" as const : "salary" as const,
+        day: Math.min(Math.max(Number(form.get(`fixed-${index}-day`)) || 1, 1), 31),
+        startsInMonth: month,
+        skippedMonths: [],
+      };
+    }).filter((item): item is RecurringExpense => Boolean(item));
+    if (entries.length > 0) updateRecurringExpenses((current) => [...entries, ...current]);
+    goToNextOnboardingStep();
+  }
+
+  function saveOnboardingCategories(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const selected = new Set(new FormData(event.currentTarget).getAll("categoryPreset").map(String));
+    if (selected.size > 0) {
+      updateCategoryDefinitions((current) => {
+        const existingNames = new Set(current.map((category) => category.name.toLocaleLowerCase("pt-BR")));
+        const nextPresets = onboardingCategoryPresets.filter((category) => selected.has(category.id) && !existingNames.has(category.name.toLocaleLowerCase("pt-BR")));
+        return [...nextPresets, ...current];
+      });
+    }
+    goToNextOnboardingStep();
+  }
+
+  function saveOnboardingReserve(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("reserveName") || "").trim();
+    const monthlyAmount = Number(form.get("reserveAmount")) || 0;
+    const targetAmount = Number(form.get("reserveTarget")) || 0;
+    if (name && monthlyAmount > 0) {
+      const goal: SavingsGoal = {
+        id: crypto.randomUUID(),
+        name,
+        monthlyAmount,
+        startsInMonth: month,
+        pausedMonths: [],
+      };
+      if (targetAmount > 0) goal.targetAmount = targetAmount;
+      updateSavingsGoals((current) => [goal, ...current]);
+    }
+    closeOnboarding(true);
   }
 
   function clearCurrentMonth() {
@@ -844,6 +963,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     : "VO";
   const profileAvatar = safeImageUrl(profilePhoto || user?.photoURL || "");
   const nextTheme = theme === "dark" ? "light" : "dark";
+  const onboardingIndex = onboardingSteps.findIndex((step) => step.id === onboardingStep);
 
   function toggleTheme() {
     setTheme((current) => current === "dark" ? "light" : "dark");
@@ -877,7 +997,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
           <Link className={view === "planning" ? "active" : ""} href="/planejamento"><Icon name="target"/>Planejamento</Link>
         </nav>
         <div className="sidebar-bottom">
-          <div className="small-note"><span><Icon name="cloud" size={17}/>{cloudEnabled && user ? "Sincronizado" : "Salvo neste navegador"}</span><small>{cloudEnabled && user ? `Conta de ${userName}` : "Conecte o Firebase quando quiser"}</small></div>
+          <div className="small-note"><span><Icon name="cloud" size={17}/>{cloudEnabled && user ? "Sincronizado" : "Salvo neste navegador"}</span><small>{cloudEnabled && user ? `Conta de ${userName}` : "Conecte o Firebase quando quiser"}</small><button className="sidebar-guide-button" type="button" onClick={openOnboarding}><Icon name="target" size={15}/>Guia inicial</button></div>
           <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={`Trocar para tema ${nextTheme === "dark" ? "escuro" : "claro"}`}><Icon name={theme === "dark" ? "sun" : "moon"} size={17}/><span>{theme === "dark" ? "Tema claro" : "Tema escuro"}</span></button>
           <Link className={view === "settings" ? "active" : ""} href="/configuracoes"><Icon name="settings"/>Configurações</Link>
           <div className="profile"><span className={`profile-avatar ${profileAvatar ? "has-photo" : ""}`} style={profileAvatar ? { backgroundImage: `url(${JSON.stringify(profileAvatar)})` } : undefined}>{profileAvatar ? null : initials}</span><div><strong>{userName}</strong><small>{user?.email || "Modo local"}</small></div>{user && <button onClick={signOut} aria-label="Sair da conta" title="Sair"><Icon name="logout" size={17}/></button>}</div>
@@ -891,7 +1011,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       >
         <header>
           <div><span className="eyebrow">{pageHeading.eyebrow}</span><h1>{pageHeading.title}</h1><p>{pageHeading.description}</p></div>
-          <div className="header-actions"><div className="month-picker"><button onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Mês anterior"><Icon name="chevronLeft"/></button><span>{labelMonth(month)}</span><button onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Próximo mês"><Icon name="chevronRight"/></button></div><button className="mobile-theme-toggle" type="button" onClick={toggleTheme} aria-label={`Trocar para tema ${nextTheme === "dark" ? "escuro" : "claro"}`}><Icon name={theme === "dark" ? "sun" : "moon"} size={19}/></button></div>
+          <div className="header-actions"><button className="setup-button" type="button" onClick={openOnboarding}><Icon name="target" size={17}/><span>Guia inicial</span></button><div className="month-picker"><button onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Mês anterior"><Icon name="chevronLeft"/></button><span>{labelMonth(month)}</span><button onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Próximo mês"><Icon name="chevronRight"/></button></div><button className="mobile-theme-toggle" type="button" onClick={toggleTheme} aria-label={`Trocar para tema ${nextTheme === "dark" ? "escuro" : "claro"}`}><Icon name={theme === "dark" ? "sun" : "moon"} size={19}/></button></div>
         </header>
 
         {!cloudEnabled && <div className="local-banner"><span>Modo local</span> Seus dados já estão sendo salvos neste dispositivo. Adicione as credenciais do Firebase para sincronizá-los na nuvem.</div>}
@@ -1202,6 +1322,66 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       </motion.main>
 
       <nav className="mobile-nav"><Link className={view === "overview" ? "active" : ""} href="/"><Icon name="grid"/><small>Resumo</small></Link><Link className={view === "expenses" ? "active" : ""} href="/gastos"><Icon name="wallet"/><small>Gastos</small></Link><button onClick={() => view === "planning" ? openPlannedModal() : openExpenseModal()}><Icon name="plus"/></button><Link className={view === "planning" ? "active" : ""} href="/planejamento"><Icon name="target"/><small>Planejar</small></Link><Link className={view === "settings" ? "active" : ""} href="/configuracoes"><Icon name="settings"/><small>Ajustes</small></Link></nav>
+
+      {onboardingOpen && <div className="modal-backdrop onboarding-backdrop" role="presentation">
+        <section className="modal onboarding-modal" role="dialog" aria-modal="true" aria-label="Guia inicial">
+          <button className="modal-close" onClick={() => closeOnboarding(true)} aria-label="Fechar">×</button>
+          <span className="eyebrow">PRIMEIRO USO</span>
+          <h2>Configure seu mês em poucos passos</h2>
+          <p>O Organizze fica mais esperto quando já sabe sua renda, contas fixas, categorias e primeira reserva.</p>
+          <div className="onboarding-progress" aria-label={`Etapa ${onboardingIndex + 1} de ${onboardingSteps.length}`}>
+            {onboardingSteps.map((step, index) => <span className={index <= onboardingIndex ? "active" : ""} key={step.id}>{step.label}</span>)}
+          </div>
+
+          {onboardingStep === "income" && <form onSubmit={saveOnboardingIncome}>
+            <div className="onboarding-step-heading"><span className="settings-icon"><Icon name="wallet"/></span><div><strong>Renda base</strong><small>Esses valores continuam nos próximos meses automaticamente.</small></div></div>
+            <div className="form-row">
+              <label>Salário líquido<input name="salary" type="number" min="0" step="0.01" defaultValue={salary || ""} placeholder="R$ 0,00" autoFocus/></label>
+              <label>Vale-alimentação<input name="mealAllowance" type="number" min="0" step="0.01" defaultValue={mealAllowance || ""} placeholder="R$ 0,00"/></label>
+            </div>
+            <div className="onboarding-actions"><button className="secondary-button" type="button" onClick={() => closeOnboarding(true)}>Pular guia</button><button className="primary-button" type="submit">Continuar</button></div>
+          </form>}
+
+          {onboardingStep === "fixed" && <form onSubmit={saveOnboardingFixed}>
+            <div className="onboarding-step-heading"><span className="settings-icon"><Icon name="arrowUp"/></span><div><strong>Gastos fixos</strong><small>Aluguel, internet, academia e assinaturas entram todo mês no saldo.</small></div></div>
+            {[1, 2].map((index) => <div className="onboarding-fixed-row" key={index}>
+              <label>Descrição<input name={`fixed-${index}-description`} placeholder={index === 1 ? "Ex.: Internet" : "Ex.: Academia"}/></label>
+              <div className="form-row">
+                <label>Valor<input name={`fixed-${index}-amount`} type="number" min="0" step="0.01" placeholder="R$ 0,00"/></label>
+                <label>Dia<input name={`fixed-${index}-day`} type="number" min="1" max="31" step="1" defaultValue={index === 1 ? 10 : 5}/></label>
+              </div>
+              <div className="form-row">
+                <label>Pago com<select name={`fixed-${index}-source`} defaultValue="salary"><option value="salary">Salário</option><option value="meal">Vale-alimentação</option></select></label>
+                <label>Categoria<select name={`fixed-${index}-category`} defaultValue="Casa">{categoryOptions.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label>
+              </div>
+            </div>)}
+            <div className="onboarding-actions"><button className="secondary-button" type="button" onClick={goToNextOnboardingStep}>Deixar para depois</button><button className="primary-button" type="submit">Salvar fixos</button></div>
+          </form>}
+
+          {onboardingStep === "categories" && <form onSubmit={saveOnboardingCategories}>
+            <div className="onboarding-step-heading"><span className="settings-icon"><Icon name="tag"/></span><div><strong>Categorias principais</strong><small>Escolha atalhos que combinam com seu dia a dia. As categorias padrão continuam existindo.</small></div></div>
+            <div className="onboarding-category-grid">
+              {onboardingCategoryPresets.map((category) => <label className="onboarding-category-option" key={category.id}>
+                <input type="checkbox" name="categoryPreset" value={category.id}/>
+                <CategoryMark category={category} size={17}/>
+                <span>{category.name}</span>
+              </label>)}
+            </div>
+            <div className="onboarding-actions"><button className="secondary-button" type="button" onClick={goToNextOnboardingStep}>Usar padrão</button><button className="primary-button" type="submit">Adicionar categorias</button></div>
+          </form>}
+
+          {onboardingStep === "reserve" && <form onSubmit={saveOnboardingReserve}>
+            <div className="onboarding-step-heading"><span className="settings-icon"><Icon name="target"/></span><div><strong>Primeira reserva</strong><small>Separe uma quantia mensal para ela não aparecer como saldo livre.</small></div></div>
+            <label>Nome da reserva<input name="reserveName" placeholder="Ex.: Reserva de emergência" autoFocus/></label>
+            <div className="form-row">
+              <label>Guardar por mês<input name="reserveAmount" type="number" min="0" step="0.01" placeholder="R$ 0,00"/></label>
+              <label>Meta opcional<input name="reserveTarget" type="number" min="0" step="0.01" placeholder="R$ 0,00"/></label>
+            </div>
+            <div className="onboarding-finish-card"><strong>Pronto para usar</strong><small>Depois disso, o painel já mostra saldo livre considerando renda, contas fixas e reserva.</small></div>
+            <div className="onboarding-actions"><button className="secondary-button" type="button" onClick={() => closeOnboarding(true)}>Concluir sem reserva</button><button className="primary-button" type="submit">Finalizar guia</button></div>
+          </form>}
+        </section>
+      </div>}
 
       {modal === "salary" && <Modal title="Qual é o seu salário?" subtitle="O valor pode continuar nos próximos meses ou valer apenas para o mês selecionado." onClose={() => setModal(null)}><form onSubmit={saveSalary}><label>Salário líquido<input name="salary" type="number" min="0" step="0.01" defaultValue={salary || ""} placeholder="R$ 0,00" autoFocus required/></label><label>Aplicar alteração<select name="scope" defaultValue="forward"><option value="forward">Deste mês em diante</option><option value="month">Somente neste mês</option></select></label><button className="primary-button" type="submit">Salvar salário</button></form></Modal>}
       {modal === "meal" && <Modal title="Vale-alimentação" subtitle="O valor pode continuar nos próximos meses ou valer apenas para o mês selecionado." onClose={() => setModal(null)}><form onSubmit={saveMealAllowance}><label>Valor recebido<input name="mealAllowance" type="number" min="0" step="0.01" defaultValue={mealAllowance || ""} placeholder="R$ 0,00" autoFocus required/></label><label>Aplicar alteração<select name="scope" defaultValue="forward"><option value="forward">Deste mês em diante</option><option value="month">Somente neste mês</option></select></label><button className="primary-button" type="submit">Salvar vale-alimentação</button></form></Modal>}
