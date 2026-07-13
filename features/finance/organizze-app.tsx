@@ -36,6 +36,16 @@ type FinanceReport = {
   projectedBalance: number;
 };
 
+type HelpfulAlert = {
+  id: string;
+  tone: "critical" | "warning" | "info" | "success";
+  icon: string;
+  label: string;
+  title: string;
+  detail: string;
+  amount?: number;
+};
+
 function csvMoney(value: number) {
   return money.format(value);
 }
@@ -452,6 +462,111 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       projectedBalance,
     };
   }, [available, data.expenses, month, monthlyDashboard, recurringExpenses]);
+  const helpfulAlerts = useMemo<HelpfulAlert[]>(() => {
+    const alerts: HelpfulAlert[] = [];
+    const currentMonthKey = monthKey();
+    const today = new Date();
+
+    if (salary > 0 && (available < 0 || committedPercent >= 90)) {
+      alerts.push({
+        id: "limit",
+        tone: available < 0 ? "critical" : "warning",
+        icon: "wallet",
+        label: available < 0 ? "Limite estourado" : "Limite perto",
+        title: available < 0 ? "O mês passou do limite" : "O mês está quase no limite",
+        detail: available < 0
+          ? `Compromissos passam do salário em ${money.format(Math.abs(available))}.`
+          : `${Math.round(committedPercent)}% do salário já está comprometido.`,
+        amount: available < 0 ? Math.abs(available) : salary - salarySpent - reservedForGoals,
+      });
+    }
+
+    if (month === currentMonthKey) {
+      const overdueBills = activeRecurringExpenses
+        .filter((item) => (item.source ?? "salary") !== "meal" && item.day < today.getDate())
+        .sort((a, b) => b.amount - a.amount);
+      const overdueTotal = overdueBills.reduce((total, item) => total + item.amount, 0);
+      if (overdueBills.length > 0) {
+        const topBill = overdueBills[0];
+        alerts.push({
+          id: "overdue",
+          tone: "warning",
+          icon: "home",
+          label: `${overdueBills.length} conta${overdueBills.length > 1 ? "s" : ""}`,
+          title: `${topBill.description} pode estar atrasada`,
+          detail: overdueBills.length > 1
+            ? `${overdueBills.length} contas fixas venceram neste mês. Confira se já foram pagas.`
+            : `Venceu no dia ${topBill.day}. Confira se já foi paga.`,
+          amount: overdueTotal,
+        });
+      }
+    }
+
+    const unusualCategory = categoryOptions
+      .map((category) => {
+        const current = categoryTotal(data, category.id) + recurringCategoryTotal(recurringExpenses, month, category.id);
+        const previousMonths = Array.from({ length: 5 }, (_, index) => shiftMonth(month, -(index + 1)))
+          .map((itemMonth) => {
+            const monthData = monthDataFor(monthlyHistory, month, data, itemMonth);
+            return categoryTotal(monthData, category.id) + recurringCategoryTotal(recurringExpenses, itemMonth, category.id);
+          })
+          .filter((value) => value > 0);
+        const average = previousMonths.length > 0
+          ? previousMonths.reduce((total, value) => total + value, 0) / previousMonths.length
+          : 0;
+        return { category, current, average, delta: current - average };
+      })
+      .filter((item) => item.average > 0 && item.current >= item.average * 1.35 && item.delta >= 100)
+      .sort((a, b) => b.delta - a.delta)[0];
+    if (unusualCategory) {
+      alerts.push({
+        id: "unusual",
+        tone: "info",
+        icon: unusualCategory.category.icon,
+        label: "Fora do padrão",
+        title: `${unusualCategory.category.name} subiu acima do normal`,
+        detail: `Está ${money.format(unusualCategory.delta)} acima da média recente da categoria.`,
+        amount: unusualCategory.current,
+      });
+    }
+
+    const plannedRisk = plannedPurchases
+      .map((item) => {
+        const installment = item.amount / Math.max(item.installments || 1, 1);
+        const balanceWithoutThisPlan = item.timing === "future" ? available : available + installment;
+        return { item, installment, balanceAfter: balanceWithoutThisPlan - installment };
+      })
+      .filter(({ item, installment, balanceAfter }) => item.timing === "future"
+        ? balanceAfter < 0 || (salary > 0 && installment / salary >= .18)
+        : balanceAfter < 0)
+      .sort((a, b) => a.balanceAfter - b.balanceAfter)[0];
+    if (plannedRisk) {
+      alerts.push({
+        id: "planned-risk",
+        tone: plannedRisk.balanceAfter < 0 ? "critical" : "warning",
+        icon: "cart",
+        label: plannedRisk.item.timing === "future" ? "Plano futuro" : "Compra planejada",
+        title: `${plannedRisk.item.description} pode comprometer o mês`,
+        detail: plannedRisk.balanceAfter < 0
+          ? `A parcela de ${money.format(plannedRisk.installment)} deixaria o saldo em ${money.format(plannedRisk.balanceAfter)}.`
+          : `A parcela de ${money.format(plannedRisk.installment)} pesa no salário deste mês.`,
+        amount: plannedRisk.installment,
+      });
+    }
+
+    if (alerts.length === 0) {
+      alerts.push({
+        id: "ok",
+        tone: "success",
+        icon: "check",
+        label: "Tudo sob controle",
+        title: "Nenhum alerta importante agora",
+        detail: "Limites, contas fixas, gastos e compras planejadas estão dentro do esperado.",
+      });
+    }
+
+    return alerts.slice(0, 4);
+  }, [activeRecurringExpenses, available, categoryOptions, committedPercent, data, month, monthlyHistory, plannedPurchases, recurringExpenses, reservedForGoals, salary, salarySpent]);
 
   function downloadReportsCsv() {
     const reportRows = [
@@ -1247,6 +1362,34 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
               <i style={{ left: `${committedPercent}%` }}/>
             </div>
             <p className="helper-text">{salary === 0 ? "Comece registrando seu salário para visualizar a distribuição do mês." : available >= 0 ? `Você ainda tem ${money.format(available)} livres para este mês depois das reservas.` : `Seus compromissos ultrapassaram o salário em ${money.format(Math.abs(available))}.`}</p>
+          </article>
+
+          <article className="panel alerts-panel">
+            <div className="panel-heading">
+              <div><span className="eyebrow">ALERTAS ÚTEIS</span><h2>Atenção antes de gastar</h2></div>
+              <span className="status-pill">{helpfulAlerts.filter((alert) => alert.tone !== "success").length || "Sem"} aviso{helpfulAlerts.filter((alert) => alert.tone !== "success").length === 1 ? "" : "s"}</span>
+            </div>
+            <div className="alerts-grid">
+              {helpfulAlerts.map((alert, index) => (
+                <motion.div
+                  className={`alert-card ${alert.tone}`}
+                  key={alert.id}
+                  initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                  whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                  whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                  viewport={{ once: true, amount: .35 }}
+                  transition={{ duration: .38, delay: reduceMotion ? 0 : index * .05, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <span className="alert-icon"><Icon name={alert.icon} size={17}/></span>
+                  <div>
+                    <span>{alert.label}</span>
+                    <strong>{alert.title}</strong>
+                    <small>{alert.detail}</small>
+                  </div>
+                  {alert.amount !== undefined && <b>{money.format(alert.amount)}</b>}
+                </motion.div>
+              ))}
+            </div>
           </article>
 
           <article className="panel reports-panel">
