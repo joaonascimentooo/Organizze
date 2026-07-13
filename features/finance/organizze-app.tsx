@@ -18,6 +18,36 @@ const onboardingKey = "organizze:onboarding-complete";
 type ThemeMode = "light" | "dark";
 type ExpenseListItem = ({ kind: "manual" } & Expense) | ({ kind: "recurring"; date: string } & RecurringExpense);
 type OnboardingStep = "income" | "fixed" | "categories" | "reserve";
+type ReportWeekBucket = {
+  label: string;
+  amount: number;
+  isCurrent: boolean;
+};
+
+type FinanceReport = {
+  weekBuckets: ReportWeekBucket[];
+  currentWeekAmount: number;
+  previousWeekAmount: number;
+  weeklyDelta: number;
+  weeklyDeltaPercent: number | null;
+  monthlyAverageSpent: number;
+  bestMonthLabel: string | null;
+  worstMonthLabel: string | null;
+  projectedBalance: number;
+};
+
+function csvMoney(value: number) {
+  return money.format(value);
+}
+
+function htmlCell(value: string | number | null | undefined) {
+  const text = value === null || value === undefined ? "" : String(value);
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
 
 const onboardingSteps: Array<{ id: OnboardingStep; label: string }> = [
   { id: "income", label: "Renda" },
@@ -376,6 +406,140 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       chartMax,
     };
   }, [categoryOptions, data, futurePlanned, incomePreferences, month, monthlyHistory, recurringExpenses, savingsGoals]);
+  const financeReport = useMemo<FinanceReport>(() => {
+    const monthDate = new Date(`${month}-01T00:00:00Z`);
+    const daysInMonth = new Date(monthDate.getUTCFullYear(), monthDate.getUTCMonth() + 1, 0).getDate();
+    const weekCount = Math.max(Math.ceil(daysInMonth / 7), 4);
+    const buckets = Array.from({ length: weekCount }, (_, index) => ({
+      label: `Sem ${index + 1}`,
+      amount: 0,
+      isCurrent: false,
+    }));
+    const currentMonthMovements = [
+      ...data.expenses.map((item) => ({ date: item.date, amount: item.amount, source: item.source })),
+      ...recurringExpensesForMonth(recurringExpenses, month).map((item) => ({ date: installmentDate(month, item.day), amount: item.amount, source: item.source })),
+    ];
+    for (const movement of currentMonthMovements) {
+      const day = Number(movement.date.slice(-2)) || 1;
+      const bucketIndex = Math.min(Math.max(Math.ceil(day / 7), 1), weekCount) - 1;
+      buckets[bucketIndex].amount += movement.amount;
+    }
+    const selectedBucketIndex = month === monthKey()
+      ? Math.min(Math.max(Math.ceil(new Date().getDate() / 7), 1), weekCount) - 1
+      : weekCount - 1;
+    buckets[selectedBucketIndex].isCurrent = true;
+    const currentWeekAmount = buckets[selectedBucketIndex]?.amount ?? 0;
+    const previousWeekAmount = buckets[Math.max(selectedBucketIndex - 1, 0)]?.amount ?? 0;
+    const weeklyDelta = currentWeekAmount - previousWeekAmount;
+    const weeklyDeltaPercent = previousWeekAmount > 0 ? (weeklyDelta / previousWeekAmount) * 100 : null;
+    const activeMonths = monthlyDashboard.monthSummaries.filter((item) => item.hasData);
+    const monthlyAverageSpent = activeMonths.length > 0
+      ? activeMonths.reduce((total, item) => total + item.spent, 0) / activeMonths.length
+      : 0;
+    const sortedByBalance = [...activeMonths].sort((a, b) => b.available - a.available);
+    const bestMonthLabel = sortedByBalance[0] ? labelMonth(sortedByBalance[0].month) : null;
+    const worstMonthLabel = sortedByBalance.at(-1) ? labelMonth(sortedByBalance.at(-1)!.month) : null;
+    const projectedBalance = available - monthlyDashboard.plannedUpcoming;
+    return {
+      weekBuckets: buckets,
+      currentWeekAmount,
+      previousWeekAmount,
+      weeklyDelta,
+      weeklyDeltaPercent,
+      monthlyAverageSpent,
+      bestMonthLabel,
+      worstMonthLabel,
+      projectedBalance,
+    };
+  }, [available, data.expenses, month, monthlyDashboard, recurringExpenses]);
+
+  function downloadReportsCsv() {
+    const reportRows = [
+      ["Resumo", month, "Semana atual", csvMoney(financeReport.currentWeekAmount), financeReport.weeklyDelta >= 0 ? `+${csvMoney(financeReport.weeklyDelta)}` : csvMoney(financeReport.weeklyDelta)],
+      ["Resumo", month, "Evolução do mês", csvMoney(monthlyDashboard.spentDelta), monthlyDashboard.previousHasData ? `${Math.round(monthlyDashboard.spentDeltaPercent ?? 0)}% vs. mês anterior` : "Sem base"],
+      ["Resumo", month, "Saldo projetado", csvMoney(financeReport.projectedBalance), monthlyDashboard.plannedUpcoming > 0 ? `Inclui ${csvMoney(monthlyDashboard.plannedUpcoming)} em compromissos futuros` : "Sem compromissos futuros relevantes"],
+      ["Resumo", month, "Histórico de comportamento", financeReport.bestMonthLabel || "Sem histórico", financeReport.worstMonthLabel || "Sem histórico"],
+      ...financeReport.weekBuckets.map((bucket) => ["Semanal", month, bucket.label, csvMoney(bucket.amount), bucket.isCurrent ? "Semana em destaque" : ""]),
+      ...monthlyDashboard.monthSummaries.map((item) => ["Mensal", item.month, labelMonth(item.month), csvMoney(item.spent), csvMoney(item.available)]),
+    ];
+
+    const html = `
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <style>
+            body { font-family: Arial, sans-serif; margin: 24px; color: #1f2a24; background: #f5f7f2; }
+            .sheet { max-width: 1120px; margin: 0 auto; background: #fff; border: 1px solid #dfe6dc; border-radius: 18px; overflow: hidden; box-shadow: 0 18px 40px rgba(31, 55, 42, 0.08); }
+            .header { padding: 22px 24px 18px; background: linear-gradient(135deg, #1f4d3c, #2d674f); color: #fff; }
+            .header h1 { margin: 0; font-size: 24px; letter-spacing: -0.8px; }
+            .header p { margin: 6px 0 0; opacity: 0.85; font-size: 13px; }
+            .meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 18px 24px 8px; background: #fbfcfa; }
+            .meta-card { padding: 14px 15px; border: 1px solid #e3e7e0; border-radius: 14px; background: #fff; }
+            .meta-card span { display: block; color: #6e7a72; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; font-weight: 700; }
+            .meta-card strong { display: block; margin-top: 6px; font-size: 18px; color: #183f31; }
+            table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+            thead th { position: sticky; top: 0; background: #183f31; color: #fff; font-size: 12px; text-align: left; padding: 13px 14px; }
+            tbody td { padding: 11px 14px; border-top: 1px solid #edf1eb; font-size: 12px; vertical-align: top; }
+            tbody tr:nth-child(even) { background: #fafcf8; }
+            tbody tr:hover { background: #f0f7ed; }
+            .type { font-weight: 700; color: #2d674f; width: 92px; }
+            .period { width: 96px; color: #5d6961; }
+            .indicator { width: 260px; }
+            .value { width: 150px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+            .note { color: #5f6c64; }
+            .footer { padding: 14px 24px 22px; color: #7c8780; font-size: 11px; background: #fbfcfa; }
+          </style>
+        </head>
+        <body>
+          <div class="sheet">
+            <div class="header">
+              <h1>Relatório financeiro ${htmlCell(labelMonth(month))}</h1>
+              <p>Resumo semanal, mensal, comparação e histórico para leitura rápida no Excel.</p>
+            </div>
+            <div class="meta">
+              <div class="meta-card"><span>Semana atual</span><strong>${htmlCell(csvMoney(financeReport.currentWeekAmount))}</strong></div>
+              <div class="meta-card"><span>Saldo projetado</span><strong>${htmlCell(csvMoney(financeReport.projectedBalance))}</strong></div>
+              <div class="meta-card"><span>Média mensal</span><strong>${htmlCell(csvMoney(financeReport.monthlyAverageSpent))}</strong></div>
+              <div class="meta-card"><span>Melhor mês</span><strong>${htmlCell(financeReport.bestMonthLabel || "Sem histórico")}</strong></div>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th class="type">Tipo</th>
+                  <th class="period">Período</th>
+                  <th class="indicator">Indicador</th>
+                  <th class="value">Valor</th>
+                  <th class="note">Observação</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${reportRows.map((row) => `
+                  <tr>
+                    <td class="type">${htmlCell(row[0])}</td>
+                    <td class="period">${htmlCell(row[1])}</td>
+                    <td class="indicator">${htmlCell(row[2])}</td>
+                    <td class="value">${htmlCell(row[3])}</td>
+                    <td class="note">${htmlCell(row[4])}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+            <div class="footer">Arquivo gerado pelo Organizze. Abra no Excel para editar ou imprimir.</div>
+          </div>
+        </body>
+      </html>`;
+
+    const blob = new Blob([`\uFEFF${html}`], { type: "application/vnd.ms-excel;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `organizze-relatorio-${month}.xls`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   const visibleExpenses = useMemo<ExpenseListItem[]>(() => {
     const items: ExpenseListItem[] = [
       ...data.expenses.map((item) => ({ ...item, kind: "manual" as const })),
@@ -1085,36 +1249,186 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
             <p className="helper-text">{salary === 0 ? "Comece registrando seu salário para visualizar a distribuição do mês." : available >= 0 ? `Você ainda tem ${money.format(available)} livres para este mês depois das reservas.` : `Seus compromissos ultrapassaram o salário em ${money.format(Math.abs(available))}.`}</p>
           </article>
 
+          <article className="panel reports-panel">
+            <div className="panel-heading"><div><span className="eyebrow">RELATÓRIOS</span><h2>Leitura semanal, mensal e histórica</h2></div><div className="reports-actions"><span className="status-pill">{monthlyDashboard.previousHasData ? `Base: ${labelMonth(monthlyDashboard.previousMonth)}` : "Histórico inicial"}</span><button className="text-button" type="button" onClick={downloadReportsCsv}><Icon name="cloud" size={14}/>Exportar CSV</button></div></div>
+            <div className="reports-summary">
+              <motion.div
+                className="report-metric"
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <span>Semana atual</span>
+                <strong>{money.format(financeReport.currentWeekAmount)}</strong>
+                <small>{financeReport.weeklyDelta >= 0 ? `+ ${money.format(financeReport.weeklyDelta)} vs. semana anterior` : `- ${money.format(Math.abs(financeReport.weeklyDelta))} vs. semana anterior`}</small>
+              </motion.div>
+              <motion.div
+                className="report-metric"
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, delay: reduceMotion ? 0 : .05, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <span>Evolução do mês</span>
+                <strong>{monthlyDashboard.previousHasData ? `${monthlyDashboard.spentDelta > 0 ? "+" : monthlyDashboard.spentDelta < 0 ? "-" : ""}${money.format(Math.abs(monthlyDashboard.spentDelta))}` : "Sem base"}</strong>
+                <small>{monthlyDashboard.previousHasData && monthlyDashboard.spentDeltaPercent !== null ? `${Math.abs(Math.round(monthlyDashboard.spentDeltaPercent))}% ${monthlyDashboard.spentDelta > 0 ? "acima" : monthlyDashboard.spentDelta < 0 ? "abaixo" : "igual"} do mês anterior` : "Registre mais um mês para comparar"}</small>
+              </motion.div>
+              <motion.div
+                className="report-metric"
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, delay: reduceMotion ? 0 : .1, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <span>Saldo projetado</span>
+                <strong className={financeReport.projectedBalance < 0 ? "is-negative" : "is-positive"}>{money.format(financeReport.projectedBalance)}</strong>
+                <small>{monthlyDashboard.plannedUpcoming > 0 ? `${money.format(monthlyDashboard.plannedUpcoming)} em planos futuros` : "Sem compromissos futuros relevantes"}</small>
+              </motion.div>
+              <motion.div
+                className="report-metric"
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, delay: reduceMotion ? 0 : .15, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <span>Histórico de comportamento</span>
+                <strong>{financeReport.bestMonthLabel || "Sem histórico"}</strong>
+                <small>{financeReport.worstMonthLabel ? `Melhor mês: ${financeReport.bestMonthLabel || "-"} · Pior mês: ${financeReport.worstMonthLabel}` : "Precisa de mais meses para comparar"}</small>
+              </motion.div>
+            </div>
+            <div className="reports-layout">
+              <section className="report-block">
+                <div className="report-block-heading">
+                  <div>
+                    <span>Visão semanal</span>
+                    <strong>{month === monthKey() ? "Semana atual dentro do mês selecionado" : "Última semana do mês selecionado"}</strong>
+                  </div>
+                  <small>{financeReport.weeklyDeltaPercent !== null ? `${Math.abs(Math.round(financeReport.weeklyDeltaPercent))}% vs. a semana anterior` : "Sem base anterior"}</small>
+                </div>
+                <div className="report-week-chart">
+                  {financeReport.weekBuckets.map((bucket, index) => {
+                    const height = monthlyDashboard.chartMax > 0 ? Math.max((bucket.amount / monthlyDashboard.chartMax) * 100, bucket.amount > 0 ? 10 : 0) : 0;
+                    return <div className={`report-bar ${bucket.isCurrent ? "current" : ""}`} key={bucket.label}>
+                      <div>
+                        <motion.span
+                          initial={reduceMotion ? false : { height: 0, opacity: .55 }}
+                          animate={{ height: `${height}%`, opacity: bucket.amount > 0 ? 1 : .35 }}
+                          transition={{ duration: .5, delay: reduceMotion ? 0 : index * .05, ease: [0.22, 1, 0.36, 1] }}
+                        />
+                      </div>
+                      <strong>{bucket.label}</strong>
+                      <small>{money.format(bucket.amount)}</small>
+                    </div>;
+                  })}
+                </div>
+              </section>
+
+              <section className="report-block">
+                <div className="report-block-heading">
+                  <div>
+                    <span>Visão mensal</span>
+                    <strong>Últimos 6 meses</strong>
+                  </div>
+                  <small>{financeReport.monthlyAverageSpent > 0 ? `Média de ${money.format(financeReport.monthlyAverageSpent)}` : "Ainda sem média útil"}</small>
+                </div>
+                <div className="report-month-chart" aria-label="Evolução mensal dos últimos 6 meses">
+                  {monthlyDashboard.monthSummaries.map((item, index) => (
+                    <div className="report-month-item" key={item.month}>
+                      <div className="report-month-bars">
+                        <motion.span
+                          className="report-month-spent"
+                          initial={reduceMotion ? false : { height: 0, opacity: .45 }}
+                          animate={{ height: `${Math.max((item.spent / monthlyDashboard.chartMax) * 100, item.spent > 0 ? 8 : 0)}%`, opacity: item.spent > 0 ? 1 : .3 }}
+                          transition={{ duration: .48, delay: reduceMotion ? 0 : index * .045, ease: [0.22, 1, 0.36, 1] }}
+                        />
+                        <motion.span
+                          className={`report-month-available ${item.available < 0 ? "negative" : ""}`}
+                          initial={reduceMotion ? false : { height: 0, opacity: .45 }}
+                          animate={{ height: `${Math.max((Math.abs(item.available) / monthlyDashboard.chartMax) * 100, item.hasData ? 8 : 0)}%`, opacity: item.hasData ? 1 : .3 }}
+                          transition={{ duration: .48, delay: reduceMotion ? 0 : index * .045 + .04, ease: [0.22, 1, 0.36, 1] }}
+                        />
+                      </div>
+                      <small>{labelMonth(item.month).slice(0, 3)}</small>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </article>
+
           <article className="panel comparison-panel">
             <div className="panel-heading"><div><span className="eyebrow">COMPARAÇÃO</span><h2>Como este mês se comporta</h2></div><span className="status-pill">{monthlyDashboard.previousHasData ? `vs. ${labelMonth(monthlyDashboard.previousMonth)}` : "Histórico inicial"}</span></div>
             <div className="comparison-grid">
-              <div className={`comparison-card ${!monthlyDashboard.previousHasData ? "neutral" : monthlyDashboard.spentDelta > 0 ? "negative" : monthlyDashboard.spentDelta < 0 ? "positive" : "neutral"}`}>
+              <motion.div
+                className={`comparison-card ${!monthlyDashboard.previousHasData ? "neutral" : monthlyDashboard.spentDelta > 0 ? "negative" : monthlyDashboard.spentDelta < 0 ? "positive" : "neutral"}`}
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, ease: [0.22, 1, 0.36, 1] }}
+              >
                 <span>Gastos vs. mês passado</span>
                 <strong>{monthlyDashboard.previousHasData ? `${monthlyDashboard.spentDelta > 0 ? "+" : monthlyDashboard.spentDelta < 0 ? "-" : ""}${money.format(Math.abs(monthlyDashboard.spentDelta))}` : "Sem base"}</strong>
                 <small>{monthlyDashboard.previousHasData && monthlyDashboard.spentDeltaPercent !== null ? `${Math.abs(Math.round(monthlyDashboard.spentDeltaPercent))}% ${monthlyDashboard.spentDelta > 0 ? "acima" : monthlyDashboard.spentDelta < 0 ? "abaixo" : "igual"} ao mês anterior` : "Registre mais um mês para comparar"}</small>
-              </div>
-              <div className="comparison-card">
+              </motion.div>
+              <motion.div
+                className="comparison-card"
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, delay: reduceMotion ? 0 : .05, ease: [0.22, 1, 0.36, 1] }}
+              >
                 <span>Categoria que mais cresceu</span>
                 <strong>{monthlyDashboard.categoryGrowth ? monthlyDashboard.categoryGrowth.name : "Estável"}</strong>
                 <small>{monthlyDashboard.categoryGrowth ? `Subiu ${money.format(monthlyDashboard.categoryGrowth.delta)} em relação ao mês anterior` : "Nenhuma categoria aumentou agora"}</small>
-              </div>
-              <div className={`comparison-card ${monthlyDashboard.averageAvailable < 0 ? "negative" : "positive"}`}>
+              </motion.div>
+              <motion.div
+                className={`comparison-card ${monthlyDashboard.averageAvailable < 0 ? "negative" : "positive"}`}
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, delay: reduceMotion ? 0 : .1, ease: [0.22, 1, 0.36, 1] }}
+              >
                 <span>Saldo livre médio</span>
                 <strong>{money.format(monthlyDashboard.averageAvailable)}</strong>
                 <small>Média dos meses com dados nos últimos 6 meses</small>
-              </div>
-              <div className="comparison-card planned">
+              </motion.div>
+              <motion.div
+                className="comparison-card planned"
+                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
+                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
+                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
+                viewport={{ once: true, amount: .35 }}
+                transition={{ duration: .38, delay: reduceMotion ? 0 : .15, ease: [0.22, 1, 0.36, 1] }}
+              >
                 <span>Total planejado futuro</span>
                 <strong>{money.format(monthlyDashboard.plannedUpcoming)}</strong>
                 <small>Planos futuros + parcelas simuladas dos próximos 3 meses</small>
-              </div>
+              </motion.div>
             </div>
             <div className="monthly-chart" aria-label="Histórico dos últimos 6 meses">
-              {monthlyDashboard.monthSummaries.map((item) => (
+              {monthlyDashboard.monthSummaries.map((item, index) => (
                 <div className="monthly-bar" key={item.month}>
                   <div>
-                    <span className="spent-bar" style={{ height: `${Math.max((item.spent / monthlyDashboard.chartMax) * 100, item.spent > 0 ? 8 : 0)}%` }}/>
-                    <span className={`available-bar ${item.available < 0 ? "negative" : ""}`} style={{ height: `${Math.max((Math.abs(item.available) / monthlyDashboard.chartMax) * 100, item.hasData ? 8 : 0)}%` }}/>
+                    <motion.span
+                      className="spent-bar"
+                      initial={reduceMotion ? false : { height: 0, opacity: .45 }}
+                      animate={{ height: `${Math.max((item.spent / monthlyDashboard.chartMax) * 100, item.spent > 0 ? 8 : 0)}%`, opacity: item.spent > 0 ? 1 : .3 }}
+                      transition={{ duration: .5, delay: reduceMotion ? 0 : index * .045, ease: [0.22, 1, 0.36, 1] }}
+                    />
+                    <motion.span
+                      className={`available-bar ${item.available < 0 ? "negative" : ""}`}
+                      initial={reduceMotion ? false : { height: 0, opacity: .45 }}
+                      animate={{ height: `${Math.max((Math.abs(item.available) / monthlyDashboard.chartMax) * 100, item.hasData ? 8 : 0)}%`, opacity: item.hasData ? 1 : .3 }}
+                      transition={{ duration: .5, delay: reduceMotion ? 0 : index * .045 + .04, ease: [0.22, 1, 0.36, 1] }}
+                    />
                   </div>
                   <small>{labelMonth(item.month).slice(0, 3)}</small>
                 </div>
