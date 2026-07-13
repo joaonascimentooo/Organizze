@@ -26,6 +26,7 @@ const localCategoriesKey = "organizze:preferences:categories";
 const emptyIncomePreferences = (): IncomePreferences => ({ salary: [], mealAllowance: [] });
 const monthKeyPattern = /^\d{4}-\d{2}$/;
 const hexColorPattern = /^#[0-9a-f]{6}$/i;
+let cachedProfilePhoto = "";
 
 function firestoreSafe(data: MonthData): MonthData {
   return JSON.parse(JSON.stringify(data)) as MonthData;
@@ -112,6 +113,22 @@ function upsertIncomeChange(history: IncomeChange[], change: IncomeChange) {
     .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
 }
 
+function initialProfilePhoto() {
+  if (cachedProfilePhoto) return cachedProfilePhoto;
+  if (typeof window === "undefined") return "";
+  try {
+    const saved = JSON.parse(localStorage.getItem(localProfileKey) || "{}") as Partial<{ photoDataUrl: string }>;
+    cachedProfilePhoto = typeof saved.photoDataUrl === "string" ? saved.photoDataUrl : "";
+  } catch {
+    cachedProfilePhoto = "";
+  }
+  return cachedProfilePhoto || auth?.currentUser?.photoURL || "";
+}
+
+function syncProfilePhoto(value: string) {
+  cachedProfilePhoto = value;
+}
+
 export function useFinances(month: string) {
   const [data, setData] = useState<MonthData>(emptyMonth());
   const [monthlyHistory, setMonthlyHistory] = useState<Record<string, MonthData>>({});
@@ -120,7 +137,7 @@ export function useFinances(month: string) {
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>([]);
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
   const [categoryDefinitions, setCategoryDefinitions] = useState<CategoryDefinition[]>(defaultCategories);
-  const [profilePhoto, setProfilePhoto] = useState("");
+  const [profilePhoto, setProfilePhoto] = useState(initialProfilePhoto);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<User | null>(() => auth?.currentUser ?? null);
   const [authReady, setAuthReady] = useState(() => !hasFirebaseConfig || Boolean(auth?.currentUser));
@@ -173,7 +190,9 @@ export function useFinances(month: string) {
         setRecurringExpenses(savedRecurringExpenses);
         setSavingsGoals(savedSavingsGoals);
         setCategoryDefinitions(savedCategories);
-        setProfilePhoto(typeof savedProfile.photoDataUrl === "string" ? savedProfile.photoDataUrl : "");
+        const nextProfilePhoto = typeof savedProfile.photoDataUrl === "string" ? savedProfile.photoDataUrl : "";
+        syncProfilePhoto(nextProfilePhoto);
+        setProfilePhoto(nextProfilePhoto);
         setLoading(false);
       }, 0);
       return () => window.clearTimeout(timer);
@@ -188,6 +207,7 @@ export function useFinances(month: string) {
         setRecurringExpenses([]);
         setSavingsGoals([]);
         setCategoryDefinitions(defaultCategories);
+        syncProfilePhoto("");
         setProfilePhoto("");
         setLoading(false);
       }
@@ -278,7 +298,11 @@ export function useFinances(month: string) {
     const reference = doc(db, "users", user.uid, "preferences", "profile");
     return onSnapshot(reference, (snapshot) => {
       const saved = snapshot.exists() ? snapshot.data() as Partial<{ photoDataUrl: string }> : {};
-      setProfilePhoto(typeof saved.photoDataUrl === "string" ? saved.photoDataUrl : "");
+      const nextProfilePhoto = typeof saved.photoDataUrl === "string" ? saved.photoDataUrl : "";
+      syncProfilePhoto(nextProfilePhoto);
+      if (nextProfilePhoto) localStorage.setItem(localProfileKey, JSON.stringify({ photoDataUrl: nextProfilePhoto }));
+      else localStorage.removeItem(localProfileKey);
+      setProfilePhoto(nextProfilePhoto);
     });
   }, [user]);
 
@@ -392,10 +416,11 @@ export function useFinances(month: string) {
 
   const updateProfilePhoto = useCallback(async (blob: Blob | null) => {
     const photoDataUrl = blob ? await blobToDataUrl(blob) : "";
+    syncProfilePhoto(photoDataUrl);
     setProfilePhoto(photoDataUrl);
+    if (photoDataUrl) localStorage.setItem(localProfileKey, JSON.stringify({ photoDataUrl }));
+    else localStorage.removeItem(localProfileKey);
     if (!hasFirebaseConfig) {
-      if (photoDataUrl) localStorage.setItem(localProfileKey, JSON.stringify({ photoDataUrl }));
-      else localStorage.removeItem(localProfileKey);
       return;
     }
     if (user && db) {
