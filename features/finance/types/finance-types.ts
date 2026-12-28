@@ -14,6 +14,7 @@ export type Expense = {
   category: Category;
   date: string;
   source?: "salary" | "meal";
+  paymentMethodId?: string;
   purchaseId?: string;
   installmentNumber?: number;
   installmentCount?: number;
@@ -25,6 +26,7 @@ export type RecurringExpense = {
   amount: number;
   category: Category;
   source?: "salary" | "meal";
+  paymentMethodId?: string;
   day: number;
   startsInMonth: string;
   skippedMonths?: string[];
@@ -86,6 +88,23 @@ export type SavingsGoalsData = {
 
 export type CategoriesData = {
   items: CategoryDefinition[];
+};
+
+export type PaymentMethod = {
+  id: string;
+  name: string;
+  type: "credit" | "debit" | "pix" | "cash" | "meal";
+  lastFour?: string;
+  creditLimit?: number;
+  closingDay?: number;
+  dueDay?: number;
+  color?: string;
+  logoColor?: string;
+  logoDataUrl?: string;
+};
+
+export type PaymentMethodsData = {
+  items: PaymentMethod[];
 };
 
 export const emptyMonth = (): MonthData => ({ salary: 0, mealAllowance: 0, expenses: [], planned: [] });

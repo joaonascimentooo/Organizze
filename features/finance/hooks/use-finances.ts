@@ -12,7 +12,7 @@ import {
 import { arrayUnion, collection, deleteField, doc, onSnapshot, setDoc } from "firebase/firestore";
 import { effectiveIncome } from "@/features/finance/domain/finance-calculations";
 import { monthKey } from "@/features/finance/domain/months";
-import { CategoriesData, CategoryDefinition, defaultCategories, emptyMonth, Expense, FuturePlanningData, IncomeChange, IncomePreferences, MonthData, PlannedPurchase, RecurringExpense, RecurringExpensesData, SavingsGoal, SavingsGoalsData } from "@/features/finance/types";
+import { CategoriesData, CategoryDefinition, defaultCategories, emptyMonth, Expense, FuturePlanningData, IncomeChange, IncomePreferences, MonthData, PaymentMethod, PaymentMethodsData, PlannedPurchase, RecurringExpense, RecurringExpensesData, SavingsGoal, SavingsGoalsData } from "@/features/finance/types";
 import { auth, db, hasFirebaseConfig } from "@/shared/firebase";
 import { blobToDataUrl } from "@/features/planning";
 
@@ -23,6 +23,7 @@ const localProfileKey = "organizze:preferences:profile";
 const localRecurringExpensesKey = "organizze:preferences:recurring-expenses";
 const localSavingsGoalsKey = "organizze:preferences:savings-goals";
 const localCategoriesKey = "organizze:preferences:categories";
+const localPaymentMethodsKey = "organizze:preferences:payment-methods";
 const emptyIncomePreferences = (): IncomePreferences => ({ salary: [], mealAllowance: [] });
 const monthKeyPattern = /^\d{4}-\d{2}$/;
 const hexColorPattern = /^#[0-9a-f]{6}$/i;
@@ -61,6 +62,7 @@ function normalizeRecurringExpenses(data?: Partial<RecurringExpensesData> | Recu
       amount: Number(item.amount) || 0,
       category: item.category,
       source: item.source === "meal" ? "meal" : "salary",
+      paymentMethodId: typeof item.paymentMethodId === "string" ? item.paymentMethodId : undefined,
       day: Math.min(Math.max(Number(item.day) || 1, 1), 31),
       startsInMonth: monthKeyPattern.test(item.startsInMonth) ? item.startsInMonth : monthKey(),
       skippedMonths: Array.isArray(item.skippedMonths) ? item.skippedMonths.filter((month) => monthKeyPattern.test(month)) : [],
@@ -103,6 +105,23 @@ function normalizeCategoryDefinitions(data?: Partial<CategoriesData> | CategoryD
   return Array.from(merged.values());
 }
 
+function normalizePaymentMethods(data?: Partial<PaymentMethodsData> | PaymentMethod[]): PaymentMethod[] {
+  const items = Array.isArray(data) ? data : data?.items;
+  if (!Array.isArray(items)) return [];
+  return items.filter((item) => item && typeof item.id === "string" && typeof item.name === "string").map((item) => ({
+    id: item.id,
+    name: item.name.trim().slice(0, 40) || "Meio de pagamento",
+    type: ["credit", "debit", "pix", "cash", "meal"].includes(item.type) ? item.type : "debit",
+    lastFour: /^\d{4}$/.test(item.lastFour || "") ? item.lastFour : undefined,
+    color: typeof item.color === "string" && hexColorPattern.test(item.color) ? item.color : undefined,
+    logoColor: typeof item.logoColor === "string" && hexColorPattern.test(item.logoColor) ? item.logoColor : undefined,
+    logoDataUrl: typeof item.logoDataUrl === "string" && item.logoDataUrl.length <= 16000 && /^data:image\/(png|webp|jpeg);base64,[a-z0-9+/=]+$/i.test(item.logoDataUrl) ? item.logoDataUrl : undefined,
+    creditLimit: Number(item.creditLimit) > 0 ? Number(item.creditLimit) : undefined,
+    closingDay: item.type === "credit" ? Math.min(Math.max(Number(item.closingDay) || 1, 1), 31) : undefined,
+    dueDay: item.type === "credit" ? Math.min(Math.max(Number(item.dueDay) || 1, 1), 31) : undefined,
+  }));
+}
+
 function loadLocalMonth(month: string) {
   const saved = localStorage.getItem(localKey(month));
   return saved ? normalizeMonthData(JSON.parse(saved) as Partial<MonthData>) : emptyMonth();
@@ -137,6 +156,7 @@ export function useFinances(month: string) {
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>([]);
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
   const [categoryDefinitions, setCategoryDefinitions] = useState<CategoryDefinition[]>(defaultCategories);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [profilePhoto, setProfilePhoto] = useState(initialProfilePhoto);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<User | null>(() => auth?.currentUser ?? null);
@@ -153,6 +173,7 @@ export function useFinances(month: string) {
         const savedRecurringExpenses = normalizeRecurringExpenses(JSON.parse(localStorage.getItem(localRecurringExpensesKey) || "{}") as Partial<RecurringExpensesData>);
         const savedSavingsGoals = normalizeSavingsGoals(JSON.parse(localStorage.getItem(localSavingsGoalsKey) || "{}") as Partial<SavingsGoalsData>);
         const savedCategories = normalizeCategoryDefinitions(JSON.parse(localStorage.getItem(localCategoriesKey) || "{}") as Partial<CategoriesData>);
+        const savedPaymentMethods = normalizePaymentMethods(JSON.parse(localStorage.getItem(localPaymentMethodsKey) || "{}") as Partial<PaymentMethodsData>);
         const savedProfile = JSON.parse(localStorage.getItem(localProfileKey) || "{}") as Partial<{ photoDataUrl: string }>;
         const legacyFuture = savedMonth.planned.filter((item) => item.timing === "future");
         const nextFuture = [...savedFuture, ...legacyFuture]
@@ -190,6 +211,7 @@ export function useFinances(month: string) {
         setRecurringExpenses(savedRecurringExpenses);
         setSavingsGoals(savedSavingsGoals);
         setCategoryDefinitions(savedCategories);
+        setPaymentMethods(savedPaymentMethods);
         const nextProfilePhoto = typeof savedProfile.photoDataUrl === "string" ? savedProfile.photoDataUrl : "";
         syncProfilePhoto(nextProfilePhoto);
         setProfilePhoto(nextProfilePhoto);
@@ -207,6 +229,7 @@ export function useFinances(month: string) {
         setRecurringExpenses([]);
         setSavingsGoals([]);
         setCategoryDefinitions(defaultCategories);
+        setPaymentMethods([]);
         syncProfilePhoto("");
         setProfilePhoto("");
         setLoading(false);
@@ -295,6 +318,15 @@ export function useFinances(month: string) {
 
   useEffect(() => {
     if (!hasFirebaseConfig || !user || !db) return;
+    const reference = doc(db, "users", user.uid, "preferences", "paymentMethods");
+    return onSnapshot(reference, (snapshot) => {
+      const saved = snapshot.exists() ? normalizePaymentMethods(snapshot.data() as Partial<PaymentMethodsData>) : [];
+      setPaymentMethods(saved);
+    });
+  }, [user]);
+
+  useEffect(() => {
+    if (!hasFirebaseConfig || !user || !db) return;
     const reference = doc(db, "users", user.uid, "preferences", "profile");
     return onSnapshot(reference, (snapshot) => {
       const saved = snapshot.exists() ? snapshot.data() as Partial<{ photoDataUrl: string }> : {};
@@ -345,7 +377,7 @@ export function useFinances(month: string) {
       const next = recipe(current);
       if (!hasFirebaseConfig) localStorage.setItem(localRecurringExpensesKey, JSON.stringify({ items: next }));
       if (hasFirebaseConfig && user && db) {
-        void setDoc(doc(db, "users", user.uid, "preferences", "recurringExpenses"), { items: next });
+        void setDoc(doc(db, "users", user.uid, "preferences", "recurringExpenses"), { items: JSON.parse(JSON.stringify(next)) });
       }
       return next;
     });
@@ -368,6 +400,17 @@ export function useFinances(month: string) {
       if (!hasFirebaseConfig) localStorage.setItem(localCategoriesKey, JSON.stringify({ items: next }));
       if (hasFirebaseConfig && user && db) {
         void setDoc(doc(db, "users", user.uid, "preferences", "categories"), { items: next });
+      }
+      return next;
+    });
+  }, [user]);
+
+  const updatePaymentMethods = useCallback((recipe: (current: PaymentMethod[]) => PaymentMethod[]) => {
+    setPaymentMethods((current) => {
+      const next = normalizePaymentMethods(recipe(current));
+      if (!hasFirebaseConfig) localStorage.setItem(localPaymentMethodsKey, JSON.stringify({ items: next }));
+      if (hasFirebaseConfig && user && db) {
+        void setDoc(doc(db, "users", user.uid, "preferences", "paymentMethods"), { items: JSON.parse(JSON.stringify(next)) });
       }
       return next;
     });
@@ -463,5 +506,5 @@ export function useFinances(month: string) {
   const recurringSalary = effectiveIncome(incomePreferences.salary, month);
   const recurringMealAllowance = effectiveIncome(incomePreferences.mealAllowance, month);
 
-  return { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, savingsGoals, categoryDefinitions, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateSavingsGoals, updateCategoryDefinitions, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled: hasFirebaseConfig, user, authReady, authError, signInWithGoogle, signOut };
+  return { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, savingsGoals, categoryDefinitions, paymentMethods, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateSavingsGoals, updateCategoryDefinitions, updatePaymentMethods, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled: hasFirebaseConfig, user, authReady, authError, signInWithGoogle, signOut };
 }

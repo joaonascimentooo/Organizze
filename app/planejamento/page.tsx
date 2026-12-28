@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { OrganizzeApp } from "@/features/finance";
+import { redirect } from "next/navigation";
 
 export const metadata: Metadata = {
   title: "Planejamento — Organizze",
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function PlanningPage() {
-  return <OrganizzeApp view="planning"/>;
+  redirect("/planejamento/viagem");
 }

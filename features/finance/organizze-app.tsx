@@ -6,17 +6,31 @@ import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import { categoryTotal, installmentAmounts, monthDataFor, monthMealAllowance, monthSalary, plannedReserve, recurringCategoryTotal, recurringExpensesForMonth, recurringExpenseTotal, savingsGoalsForMonth, savingsReserveTotal, spentFromSalary, spentTotal } from "@/features/finance/domain/finance-calculations";
 import { installmentDate, labelMonth, monthKey, shiftMonth } from "@/features/finance/domain/months";
+import { CardAppearanceEditor } from "./card-appearance-editor";
+import { OverviewPage } from "./overview-page";
+import { ExpensesPage, type ExpenseListItem } from "./expenses-page";
+import { buildCardDashboard } from "./domain/card-dashboard";
+import { CardsPage } from "./cards-page";
 import { useFinances } from "@/features/finance/hooks/use-finances";
-import { Category, CategoryDefinition, defaultCategories, emptyMonth, Expense, PlannedPurchase, RecurringExpense, SavingsGoal } from "@/features/finance/types";
+import { Category, CategoryDefinition, defaultCategories, emptyMonth, Expense, PaymentMethod, PlannedPurchase, RecurringExpense, SavingsGoal } from "@/features/finance/types";
 import { deleteProductImage, loadProductImages, optimizeProductImage, saveProductImage, validateProductImage } from "@/features/planning";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" });
 const selectedMonthKey = "organizze:selected-month";
 const selectedThemeKey = "organizze:theme";
 const onboardingKey = "organizze:onboarding-complete";
+const planningProfilesKey = "organizze:planning-profiles";
 type ThemeMode = "light" | "dark";
-type ExpenseListItem = ({ kind: "manual" } & Expense) | ({ kind: "recurring"; date: string } & RecurringExpense);
+type PlanningTab = "trip" | "home" | "car";
+type PlanningProfile = {
+  name: string;
+  detail: string;
+  targetAmount: number;
+  savedAmount: number;
+  monthlyAmount: number;
+  costs: [number, number, number];
+  notes: string;
+};
 type OnboardingStep = "income" | "fixed" | "categories" | "reserve";
 type ReportWeekBucket = {
   label: string;
@@ -86,6 +100,27 @@ function initialSelectedTheme(): ThemeMode {
   return savedTheme === "light" || savedTheme === "dark" ? savedTheme : "dark";
 }
 
+const emptyPlanningProfiles = (): Record<PlanningTab, PlanningProfile> => ({
+  trip: { name: "", detail: "", targetAmount: 0, savedAmount: 0, monthlyAmount: 0, costs: [0, 0, 0], notes: "" },
+  home: { name: "", detail: "", targetAmount: 0, savedAmount: 0, monthlyAmount: 0, costs: [0, 0, 0], notes: "" },
+  car: { name: "", detail: "", targetAmount: 0, savedAmount: 0, monthlyAmount: 0, costs: [0, 0, 0], notes: "" },
+});
+
+function initialPlanningProfiles() {
+  if (typeof window === "undefined") return emptyPlanningProfiles();
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(planningProfilesKey) || "{}") as Partial<Record<PlanningTab, Partial<PlanningProfile>>>;
+    const empty = emptyPlanningProfiles();
+    return (Object.keys(empty) as PlanningTab[]).reduce((result, key) => {
+      const profile = saved[key];
+      result[key] = { ...empty[key], ...profile, costs: Array.isArray(profile?.costs) && profile.costs.length === 3 ? profile.costs.map(Number) as [number, number, number] : empty[key].costs };
+      return result;
+    }, empty);
+  } catch {
+    return emptyPlanningProfiles();
+  }
+}
+
 function storeName(value?: string) {
   if (!value) return "Produto planejado";
   try {
@@ -145,6 +180,7 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
     logout: <><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/></>,
     home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></>,
     car: <><path d="M5 17h14l-1.5-6.5A2 2 0 0 0 15.6 9H8.4a2 2 0 0 0-1.9 1.5Z"/><path d="M7 17v2M17 17v2M7.5 13h9"/></>,
+    plane: <><path d="M22 2 9.8 14.2"/><path d="m22 2-7.8 20-4.4-7.8L2 9.8Z"/></>,
     heart: <path d="M20.8 4.6a5.2 5.2 0 0 0-7.4 0L12 6l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 20.8l8.8-8.8a5.2 5.2 0 0 0 0-7.4Z"/>,
     sparkle: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/></>,
     tag: <><path d="M20 12 12 20 4 12V4h8Z"/><path d="M8.5 8.5h.01"/></>,
@@ -184,22 +220,24 @@ function CategoryMark({ category, size = 18 }: { category: CategoryDefinition; s
   return <span className="category-icon" style={{ color: category.color, backgroundColor: `${category.color}1f` }}><Icon name={category.icon} size={size}/></span>;
 }
 
-export type OrganizzeView = "overview" | "expenses" | "planning" | "settings";
+export type OrganizzeView = "overview" | "expenses" | "planning" | "settings" | "cards";
 
-export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
+export function OrganizzeApp({ view = "overview", planningSection = "trip" }: { view?: OrganizzeView; planningSection?: PlanningTab }) {
   const reduceMotion = useReducedMotion();
   const [month, setMonth] = useState(initialSelectedMonth);
   const [theme, setTheme] = useState<ThemeMode>(initialSelectedTheme);
-  const [modal, setModal] = useState<"salary" | "meal" | "expense" | "planned" | "recurringExpense" | "savingsGoal" | null>(null);
+  const planningTab = planningSection;
+  const [planningProfiles, setPlanningProfiles] = useState(initialPlanningProfiles);
+  const [modal, setModal] = useState<"salary" | "meal" | "expense" | "planned" | "recurringExpense" | "savingsGoal" | "paymentMethod" | null>(null);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [expensePaymentPreset, setExpensePaymentPreset] = useState("");
+  const [addingExpenseCard, setAddingExpenseCard] = useState(false);
   const [editingPlanned, setEditingPlanned] = useState<PlannedPurchase | null>(null);
   const [editingRecurringExpense, setEditingRecurringExpense] = useState<RecurringExpense | null>(null);
   const [editingSavingsGoal, setEditingSavingsGoal] = useState<SavingsGoal | null>(null);
-  const [expenseSort, setExpenseSort] = useState<"recent" | "highest" | "lowest">("recent");
-  const [expenseCategory, setExpenseCategory] = useState<Category | "Todas">("Todas");
-  const [expenseCategorySearch, setExpenseCategorySearch] = useState("");
   const [categorySearch, setCategorySearch] = useState("");
   const [editingCategory, setEditingCategory] = useState<CategoryDefinition | null>(null);
+  const [editingPaymentMethod, setEditingPaymentMethod] = useState<PaymentMethod | null>(null);
   const [productLink, setProductLink] = useState("");
   const [productName, setProductName] = useState("");
   const [productAmount, setProductAmount] = useState("");
@@ -217,7 +255,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>("income");
   const [productPreview, setProductPreview] = useState<{ imageUrl: string; loading: boolean; message: string }>({ imageUrl: "", loading: false, message: "" });
-  const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, savingsGoals, categoryDefinitions, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateSavingsGoals, updateCategoryDefinitions, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
+  const { data, monthlyHistory, futurePlanned, incomePreferences, recurringSalary, recurringMealAllowance, recurringExpenses, savingsGoals, categoryDefinitions, paymentMethods, profilePhoto, update, updateFuturePlanned, updateRecurringIncome, updateRecurringExpenses, updateSavingsGoals, updateCategoryDefinitions, updatePaymentMethods, addExpensesToMonths, updateProfilePhoto, loading, cloudEnabled, user, authReady, authError, signInWithGoogle, signOut } = useFinances(month);
 
   useEffect(() => {
     window.localStorage.setItem(selectedMonthKey, month);
@@ -227,6 +265,10 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem(selectedThemeKey, theme);
   }, [theme]);
+
+  useEffect(() => {
+    window.localStorage.setItem(planningProfilesKey, JSON.stringify(planningProfiles));
+  }, [planningProfiles]);
 
   const plannedPurchases = useMemo(() => {
     const currentIds = new Set(data.planned.map((item) => item.id));
@@ -255,10 +297,8 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const categoryById = useMemo(() => new Map(categoryOptions.map((category) => [category.id, category])), [categoryOptions]);
   const categoryName = (category: Category) => categoryById.get(category)?.name ?? category;
   const categoryDetails = (category: Category) => categoryById.get(category) ?? categoryFallback(category);
-  const filteredCategoryOptions = useMemo(() => {
-    const search = expenseCategorySearch.trim().toLocaleLowerCase("pt-BR");
-    return search ? categoryOptions.filter((category) => category.name.toLocaleLowerCase("pt-BR").includes(search)) : categoryOptions;
-  }, [categoryOptions, expenseCategorySearch]);
+  const paymentMethodById = useMemo(() => new Map(paymentMethods.map((item) => [item.id, item])), [paymentMethods]);
+  const paymentTypeLabel = (type: PaymentMethod["type"]) => ({ credit: "Crédito", debit: "Débito", pix: "Pix", cash: "Dinheiro", meal: "Vale-alimentação" })[type];
   const filteredSettingsCategories = useMemo(() => {
     const search = categorySearch.trim().toLocaleLowerCase("pt-BR");
     return search ? categoryOptions.filter((category) => category.name.toLocaleLowerCase("pt-BR").includes(search)) : categoryOptions;
@@ -288,39 +328,11 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const plannedThisMonth = useMemo(() => plannedPurchases
     .filter((item) => item.timing !== "future")
     .reduce((total, item) => total + (item.amount / Math.max(item.installments || 1, 1)), 0), [plannedPurchases]);
-  const plannedForFuture = useMemo(() => plannedPurchases
-    .filter((item) => item.timing === "future")
-    .reduce((total, item) => total + item.amount, 0), [plannedPurchases]);
   const activeSavingsGoals = useMemo(() => savingsGoalsForMonth(savingsGoals, month), [month, savingsGoals]);
   const reservedForGoals = useMemo(() => savingsReserveTotal(savingsGoals, month), [month, savingsGoals]);
   const savingsTargetTotal = useMemo(() => savingsGoals.reduce((total, item) => total + (item.targetAmount || 0), 0), [savingsGoals]);
-  const mealAvailable = mealAllowance - mealSpent;
   const available = salary - salarySpent - plannedThisMonth - reservedForGoals;
   const committedPercent = salary > 0 ? Math.min(((salarySpent + plannedThisMonth + reservedForGoals) / salary) * 100, 100) : 0;
-  const spentPercent = salary > 0 ? Math.min((salarySpent / salary) * 100, 100) : 0;
-  const expensesByCategory = useMemo(() => categoryOptions
-    .map((category) => ({
-      category: category.id,
-      details: category,
-      total: data.expenses.filter((item) => item.category === category.id).reduce((sum, item) => sum + item.amount, 0) + recurringCategoryTotal(recurringExpenses, month, category.id),
-    }))
-    .filter((item) => item.total > 0)
-    .sort((a, b) => b.total - a.total), [categoryOptions, data.expenses, month, recurringExpenses]);
-  const categoryDonutBackground = useMemo(() => {
-    if (expensesByCategory.length === 0 || spent <= 0) return undefined;
-    const filledDegrees = salary > 0 ? Math.min(spentPercent * 3.6, 360) : 360;
-    let cursor = 0;
-    const segments = expensesByCategory.map((item, index) => {
-      const next = index === expensesByCategory.length - 1
-        ? filledDegrees
-        : cursor + (item.total / spent) * filledDegrees;
-      const segment = `${item.details.color} ${cursor.toFixed(2)}deg ${next.toFixed(2)}deg`;
-      cursor = next;
-      return segment;
-    });
-    if (cursor < 360) segments.push(`var(--donut-track) ${cursor.toFixed(2)}deg 360deg`);
-    return `conic-gradient(${segments.join(", ")})`;
-  }, [expensesByCategory, salary, spent, spentPercent]);
   const overviewCategoryItems = useMemo(() => categoryOptions
     .map((category) => ({
       id: category.id,
@@ -343,19 +355,6 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     ...(plannedThisMonth > 0 ? [{ id: "planned", label: "Compras", color: "#9d87e8", icon: "cart", amount: plannedThisMonth }] : []),
     ...(reservedForGoals > 0 ? [{ id: "savings", label: "Reservas", color: "#6f96d4", icon: "target", amount: reservedForGoals }] : []),
   ], [available, overviewCategoryItems, plannedThisMonth, reservedForGoals]);
-  const overviewDonutBackground = useMemo(() => {
-    if (salary <= 0 || overviewLegendItems.length === 0) return undefined;
-    let cursor = 0;
-    const segments = overviewLegendItems.map((item, index) => {
-      const degrees = Math.min((item.amount / salary) * 360, 360 - cursor);
-      const next = index === overviewLegendItems.length - 1 ? Math.min(cursor + degrees, 360) : Math.min(cursor + degrees, 360);
-      const segment = `${item.color} ${cursor.toFixed(2)}deg ${next.toFixed(2)}deg`;
-      cursor = next;
-      return segment;
-    });
-    if (cursor < 360) segments.push(`var(--donut-track) ${cursor.toFixed(2)}deg 360deg`);
-    return `conic-gradient(${segments.join(", ")})`;
-  }, [overviewLegendItems, salary]);
   const monthlyDashboard = useMemo(() => {
     const previousMonth = shiftMonth(month, -1);
     const previousData = monthDataFor(monthlyHistory, month, data, previousMonth);
@@ -655,21 +654,20 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     URL.revokeObjectURL(url);
   }
 
-  const visibleExpenses = useMemo<ExpenseListItem[]>(() => {
-    const items: ExpenseListItem[] = [
-      ...data.expenses.map((item) => ({ ...item, kind: "manual" as const })),
-      ...activeRecurringExpenses.map((item) => ({ ...item, kind: "recurring" as const, date: installmentDate(month, item.day) })),
-    ];
-    const filtered = expenseCategory === "Todas"
-      ? items
-      : items.filter((item) => item.category === expenseCategory);
+  const paymentSpending = useMemo(() => {
+    const expenses = [...data.expenses, ...activeRecurringExpenses];
+    return paymentMethods.map((method) => ({
+      method,
+      total: expenses.filter((expense) => expense.paymentMethodId === method.id)
+        .reduce((sum, expense) => sum + expense.amount, 0),
+    })).sort((a, b) => b.total - a.total || a.method.name.localeCompare(b.method.name));
+  }, [data.expenses, activeRecurringExpenses, paymentMethods]);
+  const cardDashboard = useMemo(() => buildCardDashboard(paymentMethods, data, monthlyHistory, recurringExpenses, month, categoryDefinitions), [paymentMethods, data, monthlyHistory, recurringExpenses, month, categoryDefinitions]);
 
-    return filtered.sort((a, b) => {
-      if (expenseSort === "highest") return b.amount - a.amount;
-      if (expenseSort === "lowest") return a.amount - b.amount;
-      return b.date.localeCompare(a.date);
-    });
-  }, [activeRecurringExpenses, data.expenses, expenseCategory, expenseSort, month]);
+  const expenseEntries = useMemo<ExpenseListItem[]>(() => [
+    ...data.expenses.map((item) => ({ ...item, kind: "manual" as const })),
+    ...activeRecurringExpenses.map((item) => ({ ...item, kind: "recurring" as const, date: installmentDate(month, item.day) })),
+  ], [data.expenses, activeRecurringExpenses, month]);
 
   useEffect(() => {
     const imageIds = plannedPurchases.flatMap((item) => item.imageId ? [item.imageId] : []);
@@ -692,9 +690,10 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
     };
   }, [modal, onboardingOpen]);
   const pageHeading = {
-    overview: { eyebrow: "PAINEL FINANCEIRO", title: "Olá, vamos organizar?", description: "Seu dinheiro fica mais leve quando cada real tem um lugar." },
-    expenses: { eyebrow: "MEUS GASTOS", title: "Tudo o que saiu, em um só lugar", description: "Acompanhe cada gasto do mês e mantenha seu saldo sob controle." },
+    overview: { eyebrow: "PAINEL FINANCEIRO", title: "Visão geral", description: "Seu dinheiro fica mais leve quando cada real tem um lugar." },
+    expenses: { eyebrow: "MEUS GASTOS", title: "Meus gastos", description: "Acompanhe cada gasto do mês e mantenha seu saldo sob controle." },
     planning: { eyebrow: "PLANEJAMENTO", title: "Planeje antes de comprar", description: "Reserve o valor das próximas compras e veja o impacto no seu salário." },
+    cards: { eyebrow: "MINHA CARTEIRA", title: "Meus cartões", description: "Cada cartão no seu lugar. Cada gasto sob controle." },
     settings: { eyebrow: "CONFIGURAÇÕES", title: "Seu Organizze, do seu jeito", description: "Ajuste os valores mensais, confira sua conta e gerencie seus dados." },
   }[view];
 
@@ -883,13 +882,28 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   function saveExpense(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const paymentMethodId = String(form.get("paymentMethodId") || "");
+    let paymentMethod = paymentMethodById.get(paymentMethodId);
+    if (paymentMethodId === "new-card") {
+      const name = String(form.get("cardName") || "").trim();
+      if (!name) return;
+      paymentMethod = {
+        id: crypto.randomUUID(),
+        name,
+        type: form.get("cardType") === "debit" ? "debit" : "credit",
+        lastFour: String(form.get("cardLastFour") || "") || undefined,
+      };
+      const newCard = paymentMethod;
+      updatePaymentMethods((current) => [...current, newCard]);
+    }
     const expense: Expense = {
       id: editingExpense?.id ?? crypto.randomUUID(),
       description: String(form.get("description")),
       amount: Number(form.get("amount")),
       category: form.get("category") as Category,
       date: String(form.get("date")),
-      source: form.get("source") === "meal" ? "meal" : "salary",
+      source: paymentMethod?.type === "meal" || paymentMethodId === "legacy-meal" ? "meal" : "salary",
+      paymentMethodId: paymentMethod ? paymentMethod.id : undefined,
       purchaseId: editingExpense?.purchaseId,
       installmentNumber: editingExpense?.installmentNumber,
       installmentCount: editingExpense?.installmentCount,
@@ -903,6 +917,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
 
   function openExpenseModal() {
     setEditingExpense(null);
+    setExpensePaymentPreset("");
     setModal("expense");
   }
 
@@ -912,19 +927,24 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   }
 
   function closeExpenseModal() {
+    setAddingExpenseCard(false);
     setModal(null);
     setEditingExpense(null);
+    setExpensePaymentPreset("");
   }
 
   function saveRecurringExpense(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const paymentMethodId = String(form.get("paymentMethodId") || "");
+    const paymentMethod = paymentMethodById.get(paymentMethodId);
     const item: RecurringExpense = {
       id: editingRecurringExpense?.id ?? crypto.randomUUID(),
       description: String(form.get("description")),
       amount: Number(form.get("amount")) || 0,
       category: form.get("category") as Category,
-      source: form.get("source") === "meal" ? "meal" : "salary",
+      source: paymentMethod?.type === "meal" || paymentMethodId === "legacy-meal" ? "meal" : "salary",
+      paymentMethodId: paymentMethod ? paymentMethod.id : undefined,
       day: Math.min(Math.max(Number(form.get("day")) || 1, 1), 31),
       startsInMonth: String(form.get("startsIn") || month),
       skippedMonths: editingRecurringExpense?.skippedMonths ?? [],
@@ -953,6 +973,40 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
 
   function removeRecurringExpense(item: RecurringExpense) {
     updateRecurringExpenses((current) => current.filter((entry) => entry.id !== item.id));
+  }
+
+  function savePaymentMethod(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    if (form.get("logoProcessing") === "true") return;
+    const type = String(form.get("type")) as PaymentMethod["type"];
+    const item: PaymentMethod = {
+      id: editingPaymentMethod?.id ?? crypto.randomUUID(),
+      name: String(form.get("name")).trim(),
+      color: String(form.get("cardColor") || "") || undefined,
+      logoColor: String(form.get("logoColor") || "") || undefined,
+      logoDataUrl: String(form.get("logoDataUrl") || "") || undefined,
+      type,
+      lastFour: String(form.get("lastFour") || "") || undefined,
+      creditLimit: type === "credit" ? Number(form.get("creditLimit")) || undefined : undefined,
+      closingDay: type === "credit" ? Number(form.get("closingDay")) || 1 : undefined,
+      dueDay: type === "credit" ? Number(form.get("dueDay")) || 1 : undefined,
+    };
+    updatePaymentMethods((current) => editingPaymentMethod
+      ? current.map((entry) => entry.id === item.id ? item : entry)
+      : [item, ...current]);
+    setEditingPaymentMethod(null);
+    setModal(null);
+  }
+
+  function removePaymentMethod(item: PaymentMethod) {
+    const inUse = [...data.expenses, ...recurringExpenses, ...Object.values(monthlyHistory).flatMap((entry) => entry.expenses)]
+      .some((expense) => expense.paymentMethodId === item.id);
+    if (inUse) {
+      window.alert("Este meio de pagamento está vinculado a gastos. Edite-o para preservar o histórico.");
+      return;
+    }
+    updatePaymentMethods((current) => current.filter((entry) => entry.id !== item.id));
   }
 
   function toggleRecurringExpenseMonth(item: RecurringExpense) {
@@ -1243,6 +1297,26 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
   const profileAvatar = safeImageUrl(profilePhoto || user?.photoURL || "");
   const nextTheme = theme === "dark" ? "light" : "dark";
   const onboardingIndex = onboardingSteps.findIndex((step) => step.id === onboardingStep);
+  const planningTabs: Array<{ id: PlanningTab; label: string; icon: string }> = [
+    { id: "trip", label: "Viagem", icon: "plane" },
+    { id: "home", label: "Moradia", icon: "home" },
+    { id: "car", label: "Carro", icon: "car" },
+  ];
+  const planningContext = {
+    trip: { eyebrow: "MINHA VIAGEM", emptyTitle: "Qual é a viagem dos seus sonhos?", nameLabel: "Destino", namePlaceholder: "Ex.: Lisboa, Portugal", detailLabel: "Quando e com quem?", detailPlaceholder: "Ex.: Setembro de 2027 · 2 pessoas", costLabels: ["Passagens", "Hospedagem", "Passeios e alimentação"], accent: "trip" },
+    home: { eyebrow: "MINHA MORADIA", emptyTitle: "Como é o imóvel que você procura?", nameLabel: "Imóvel ou região", namePlaceholder: "Ex.: Apartamento na Vila Mariana", detailLabel: "Tipo e prazo", detailPlaceholder: "Ex.: 2 quartos · comprar até 2028", costLabels: ["Entrada", "Documentação e mudança", "Móveis e reforma"], accent: "home" },
+    car: { eyebrow: "MEU CARRO", emptyTitle: "Qual carro você quer ter?", nameLabel: "Modelo desejado", namePlaceholder: "Ex.: Honda City Touring", detailLabel: "Ano e versão", detailPlaceholder: "Ex.: 2025 · automático", costLabels: ["Entrada", "Documentação e seguro", "Manutenção inicial"], accent: "car" },
+  }[planningTab];
+  const planningProfile = planningProfiles[planningTab];
+  const estimatedPlanningCost = planningProfile.costs.reduce((total, value) => total + value, 0);
+  const planningTarget = planningProfile.targetAmount || estimatedPlanningCost;
+  const planningRemaining = Math.max(planningTarget - planningProfile.savedAmount, 0);
+  const planningProgress = planningTarget > 0 ? Math.min(planningProfile.savedAmount / planningTarget * 100, 100) : 0;
+  const planningMonths = planningProfile.monthlyAmount > 0 ? Math.ceil(planningRemaining / planningProfile.monthlyAmount) : null;
+
+  function updatePlanningProfile(patch: Partial<PlanningProfile>) {
+    setPlanningProfiles((current) => ({ ...current, [planningTab]: { ...current[planningTab], ...patch } }));
+  }
 
   function toggleTheme() {
     setTheme((current) => current === "dark" ? "light" : "dark");
@@ -1273,7 +1347,15 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
         <nav>
           <Link className={view === "overview" ? "active" : ""} href="/"><Icon name="grid"/>Visão geral</Link>
           <Link className={view === "expenses" ? "active" : ""} href="/gastos"><Icon name="wallet"/>Meus gastos</Link>
-          <Link className={view === "planning" ? "active" : ""} href="/planejamento"><Icon name="target"/>Planejamento</Link>
+          <Link className={view === "cards" ? "active" : ""} href="/cartoes"><Icon name="wallet"/>Meus cartões</Link>
+          <div className={`nav-folder ${view === "planning" ? "open" : ""}`}>
+            <Link className={view === "planning" ? "active" : ""} href="/planejamento/viagem"><Icon name="target"/>Planejamento<Icon name="chevronRight" size={15}/></Link>
+            {view === "planning" && <div className="nav-submenu">
+              <Link className={planningTab === "trip" ? "active" : ""} href="/planejamento/viagem"><Icon name="plane" size={16}/>Viagem</Link>
+              <Link className={planningTab === "home" ? "active" : ""} href="/planejamento/moradia"><Icon name="home" size={16}/>Moradia</Link>
+              <Link className={planningTab === "car" ? "active" : ""} href="/planejamento/carro"><Icon name="car" size={16}/>Carro</Link>
+            </div>}
+          </div>
         </nav>
         <div className="sidebar-bottom">
           <div className="small-note"><span><Icon name="cloud" size={17}/>{cloudEnabled && user ? "Sincronizado" : "Salvo neste navegador"}</span><small>{cloudEnabled && user ? `Conta de ${userName}` : "Conecte o Firebase quando quiser"}</small><button className="sidebar-guide-button" type="button" onClick={openOnboarding}><Icon name="target" size={15}/>Guia inicial</button></div>
@@ -1284,6 +1366,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
       </aside>
 
       <motion.main
+        className={`${view}-view`}
         initial={{ y: reduceMotion ? 0 : 7 }}
         animate={{ y: 0 }}
         transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
@@ -1295,33 +1378,17 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
 
         {!cloudEnabled && <div className="local-banner"><span>Modo local</span> Seus dados já estão sendo salvos neste dispositivo. Adicione as credenciais do Firebase para sincronizá-los na nuvem.</div>}
 
-        {view !== "settings" && <section className={`summary-grid ${view === "overview" ? "overview-summary" : view === "expenses" ? "expense-summary" : "planning-summary"} ${loading ? "is-loading" : ""}`} id="inicio">
-          {view !== "expenses" && <>
+        {view === "planning" && <section className={`summary-grid planning-summary ${loading ? "is-loading" : ""}`} id="inicio">
+
           <article className="summary-card salary-card">
             <div className="card-heading"><span className="card-icon lime"><Icon name="wallet"/></span><span>Salário do mês</span><button onClick={() => setModal("salary")} aria-label="Editar salário"><Icon name="pencil" size={17}/></button></div>
             <strong>{money.format(salary)}</strong><small>{data.salaryOverride !== undefined ? "Ajuste exclusivo deste mês" : "Valor recorrente registrado"}</small>
           </article>
-          {view === "overview" && <article className={`summary-card benefit-card ${mealAvailable < 0 ? "benefit-negative" : ""}`}>
-            <div className="card-heading"><span className="card-icon meal"><Icon name="meal"/></span><span>Vale-alimentação</span><button onClick={() => setModal("meal")} aria-label="Editar vale-alimentação"><Icon name="pencil" size={17}/></button></div>
-            <strong>{money.format(mealAvailable)}</strong><small>{mealSpent > 0 ? `${money.format(mealSpent)} utilizados` : "Saldo disponível no benefício"}</small>
-          </article>}
-          {view === "overview" && <Link className="summary-card summary-card-link" href="/gastos">
-            <div className="card-heading"><span className="card-icon coral"><Icon name="arrowUp"/></span><span>Gastos realizados</span></div>
-            <strong>{money.format(spent)}</strong><small>{data.expenses.length} manuais + {activeRecurringExpenses.length} fixos</small>
-          </Link>}
           <Link className="summary-card summary-card-link" href="/planejamento">
             <div className="card-heading"><span className="card-icon purple"><Icon name="cart"/></span><span>Compras planejadas</span></div>
             <strong>{money.format(plannedThisMonth)}</strong><small>{planned > 0 ? `${money.format(planned)} em compras no total` : "Nenhum valor reservado neste mês"}</small>
           </Link>
-          {view === "overview" && <Link className="summary-card summary-card-link" href="/planejamento">
-            <div className="card-heading"><span className="card-icon savings"><Icon name="target"/></span><span>Reservas e objetivos</span></div>
-            <strong>{money.format(reservedForGoals)}</strong><small>{activeSavingsGoals.length > 0 ? `${activeSavingsGoals.length} ativos neste mês` : "Nenhum objetivo ativo"}</small>
-          </Link>}
-          </>}
-          {view === "expenses" && <article className="summary-card expense-total-card">
-            <div className="card-heading"><span className="card-icon coral"><Icon name="arrowUp"/></span><span>Gastos realizados</span><span className="summary-percentage">{Math.round(spentPercent)}% do salário</span></div>
-            <strong>{money.format(spent)}</strong><small>{data.expenses.length} manuais + {activeRecurringExpenses.length} fixos no mês</small>
-          </article>}
+
           <article className={`summary-card available-card ${available < 0 ? "negative" : ""}`}>
             <div className="card-heading"><span>Saldo livre</span><span className="live-dot">AGORA</span></div>
             <strong>{money.format(available)}</strong><small>Depois dos gastos, planos e reservas</small>
@@ -1329,306 +1396,52 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
         </section>}
 
         <section className={`content-grid ${view === "expenses" ? "expense-content" : view !== "overview" ? "focused-content" : ""}`}>
-          {view === "overview" && <>
-          <article className="panel overview-panel">
-            <div className="panel-heading"><div><span className="eyebrow">RESUMO</span><h2>Visão do mês</h2></div><span className="status-pill">{committedPercent <= 70 ? "No caminho certo" : committedPercent <= 90 ? "Atenção ao limite" : "Orçamento apertado"}</span></div>
-            <div className="overview-body">
-              <div className="donut overview-donut" style={{ "--progress": `${committedPercent * 3.6}deg`, background: overviewDonutBackground } as React.CSSProperties}><div><strong>{Math.round(committedPercent)}%</strong><span>comprometido</span></div></div>
-              <div className="overview-legend">
-                {overviewLegendItems.map((item) => {
-                  const percentage = salary > 0 ? Math.round((item.amount / salary) * 100) : 0;
-                  return <div className="overview-legend-row" key={item.id}>
-                    <span className="legend-label"><i style={{ backgroundColor: item.color }}/><Icon name={item.icon} size={13}/>{item.label}</span>
-                    <span className="legend-percent">{percentage}%</span>
-                    <strong>{money.format(item.amount)}</strong>
-                  </div>;
-                })}
-                {mealAllowance > 0 && <div className="overview-legend-row secondary">
-                  <span className="legend-label"><i className="dot meal"/>Usado do vale</span>
-                  <span className="legend-percent">{mealAllowance > 0 ? Math.round((mealSpent / mealAllowance) * 100) : 0}%</span>
-                  <strong>{money.format(mealSpent)}</strong>
-                </div>}
-                {plannedForFuture > 0 && <div className="overview-legend-row secondary">
-                  <span className="legend-label"><i className="dot future"/>Compras futuras</span>
-                  <span className="legend-percent">Futuro</span>
-                  <strong>{money.format(plannedForFuture)}</strong>
-                </div>}
-              </div>
-            </div>
-            <div className="budget-track overview-budget-track">
-              {overviewLegendItems.map((item) => (
-                <span key={item.id} style={{ width: `${salary > 0 ? Math.min((item.amount / salary) * 100, 100) : 0}%`, backgroundColor: item.color }}/>
-              ))}
-              <i style={{ left: `${committedPercent}%` }}/>
-            </div>
-            <p className="helper-text">{salary === 0 ? "Comece registrando seu salário para visualizar a distribuição do mês." : available >= 0 ? `Você ainda tem ${money.format(available)} livres para este mês depois das reservas.` : `Seus compromissos ultrapassaram o salário em ${money.format(Math.abs(available))}.`}</p>
-          </article>
+          {view === "cards" && <CardsPage spending={paymentSpending} monthLabel={labelMonth(month)} dashboard={cardDashboard}
+            onAdd={() => { setEditingPaymentMethod(null); setModal("paymentMethod"); }}
+            onEdit={(item) => { setEditingPaymentMethod(item); setModal("paymentMethod"); }}
+            onExpense={(item) => { setEditingExpense(null); setExpensePaymentPreset(item.id); setAddingExpenseCard(false); setModal("expense"); }}
+            onRemove={removePaymentMethod}/>}
+          {view === "overview" && <OverviewPage month={month} salary={salary} spent={spent} salarySpent={salarySpent} available={available} mealAllowance={mealAllowance} mealSpent={mealSpent} planned={plannedThisMonth} reserved={reservedForGoals}
+            budget={overviewLegendItems} entries={expenseEntries} cards={cardDashboard} alerts={helpfulAlerts} history={monthlyDashboard} report={financeReport}
+            onExpense={openExpenseModal} onPlan={openPlannedModal} onGoal={openSavingsGoalModal} onSalary={() => setModal("salary")} onMeal={() => setModal("meal")} onExport={downloadReportsCsv} onMonth={setMonth}/>}
 
-          <article className="panel alerts-panel">
-            <div className="panel-heading">
-              <div><span className="eyebrow">ALERTAS ÚTEIS</span><h2>Atenção antes de gastar</h2></div>
-              <span className="status-pill">{helpfulAlerts.filter((alert) => alert.tone !== "success").length || "Sem"} aviso{helpfulAlerts.filter((alert) => alert.tone !== "success").length === 1 ? "" : "s"}</span>
-            </div>
-            <div className="alerts-grid">
-              {helpfulAlerts.map((alert, index) => (
-                <motion.div
-                  className={`alert-card ${alert.tone}`}
-                  key={alert.id}
-                  initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                  whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                  whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                  viewport={{ once: true, amount: .35 }}
-                  transition={{ duration: .38, delay: reduceMotion ? 0 : index * .05, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  <span className="alert-icon"><Icon name={alert.icon} size={17}/></span>
-                  <div>
-                    <span>{alert.label}</span>
-                    <strong>{alert.title}</strong>
-                    <small>{alert.detail}</small>
-                  </div>
-                  {alert.amount !== undefined && <b>{money.format(alert.amount)}</b>}
-                </motion.div>
-              ))}
-            </div>
-          </article>
-
-          <article className="panel reports-panel">
-            <div className="panel-heading"><div><span className="eyebrow">RELATÓRIOS</span><h2>Leitura semanal, mensal e histórica</h2></div><div className="reports-actions"><span className="status-pill">{monthlyDashboard.previousHasData ? `Base: ${labelMonth(monthlyDashboard.previousMonth)}` : "Histórico inicial"}</span><button className="text-button" type="button" onClick={downloadReportsCsv}><Icon name="cloud" size={14}/>Exportar CSV</button></div></div>
-            <div className="reports-summary">
-              <motion.div
-                className="report-metric"
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Semana atual</span>
-                <strong>{money.format(financeReport.currentWeekAmount)}</strong>
-                <small>{financeReport.weeklyDelta >= 0 ? `+ ${money.format(financeReport.weeklyDelta)} vs. semana anterior` : `- ${money.format(Math.abs(financeReport.weeklyDelta))} vs. semana anterior`}</small>
-              </motion.div>
-              <motion.div
-                className="report-metric"
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, delay: reduceMotion ? 0 : .05, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Evolução do mês</span>
-                <strong>{monthlyDashboard.previousHasData ? `${monthlyDashboard.spentDelta > 0 ? "+" : monthlyDashboard.spentDelta < 0 ? "-" : ""}${money.format(Math.abs(monthlyDashboard.spentDelta))}` : "Sem base"}</strong>
-                <small>{monthlyDashboard.previousHasData && monthlyDashboard.spentDeltaPercent !== null ? `${Math.abs(Math.round(monthlyDashboard.spentDeltaPercent))}% ${monthlyDashboard.spentDelta > 0 ? "acima" : monthlyDashboard.spentDelta < 0 ? "abaixo" : "igual"} do mês anterior` : "Registre mais um mês para comparar"}</small>
-              </motion.div>
-              <motion.div
-                className="report-metric"
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, delay: reduceMotion ? 0 : .1, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Saldo projetado</span>
-                <strong className={financeReport.projectedBalance < 0 ? "is-negative" : "is-positive"}>{money.format(financeReport.projectedBalance)}</strong>
-                <small>{monthlyDashboard.plannedUpcoming > 0 ? `${money.format(monthlyDashboard.plannedUpcoming)} em planos futuros` : "Sem compromissos futuros relevantes"}</small>
-              </motion.div>
-              <motion.div
-                className="report-metric"
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, delay: reduceMotion ? 0 : .15, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Histórico de comportamento</span>
-                <strong>{financeReport.bestMonthLabel || "Sem histórico"}</strong>
-                <small>{financeReport.worstMonthLabel ? `Melhor mês: ${financeReport.bestMonthLabel || "-"} · Pior mês: ${financeReport.worstMonthLabel}` : "Precisa de mais meses para comparar"}</small>
-              </motion.div>
-            </div>
-            <div className="reports-layout">
-              <section className="report-block">
-                <div className="report-block-heading">
-                  <div>
-                    <span>Visão semanal</span>
-                    <strong>{month === monthKey() ? "Semana atual dentro do mês selecionado" : "Última semana do mês selecionado"}</strong>
-                  </div>
-                  <small>{financeReport.weeklyDeltaPercent !== null ? `${Math.abs(Math.round(financeReport.weeklyDeltaPercent))}% vs. a semana anterior` : "Sem base anterior"}</small>
-                </div>
-                <div className="report-week-chart">
-                  {financeReport.weekBuckets.map((bucket, index) => {
-                    const height = monthlyDashboard.chartMax > 0 ? Math.max((bucket.amount / monthlyDashboard.chartMax) * 100, bucket.amount > 0 ? 10 : 0) : 0;
-                    return <div className={`report-bar ${bucket.isCurrent ? "current" : ""}`} key={bucket.label}>
-                      <div>
-                        <motion.span
-                          initial={reduceMotion ? false : { height: 0, opacity: .55 }}
-                          animate={{ height: `${height}%`, opacity: bucket.amount > 0 ? 1 : .35 }}
-                          transition={{ duration: .5, delay: reduceMotion ? 0 : index * .05, ease: [0.22, 1, 0.36, 1] }}
-                        />
-                      </div>
-                      <strong>{bucket.label}</strong>
-                      <small>{money.format(bucket.amount)}</small>
-                    </div>;
-                  })}
-                </div>
-              </section>
-
-              <section className="report-block">
-                <div className="report-block-heading">
-                  <div>
-                    <span>Visão mensal</span>
-                    <strong>Últimos 6 meses</strong>
-                  </div>
-                  <small>{financeReport.monthlyAverageSpent > 0 ? `Média de ${money.format(financeReport.monthlyAverageSpent)}` : "Ainda sem média útil"}</small>
-                </div>
-                <div className="report-month-chart" aria-label="Evolução mensal dos últimos 6 meses">
-                  {monthlyDashboard.monthSummaries.map((item, index) => (
-                    <div className="report-month-item" key={item.month}>
-                      <div className="report-month-bars">
-                        <motion.span
-                          className="report-month-spent"
-                          initial={reduceMotion ? false : { height: 0, opacity: .45 }}
-                          animate={{ height: `${Math.max((item.spent / monthlyDashboard.chartMax) * 100, item.spent > 0 ? 8 : 0)}%`, opacity: item.spent > 0 ? 1 : .3 }}
-                          transition={{ duration: .48, delay: reduceMotion ? 0 : index * .045, ease: [0.22, 1, 0.36, 1] }}
-                        />
-                        <motion.span
-                          className={`report-month-available ${item.available < 0 ? "negative" : ""}`}
-                          initial={reduceMotion ? false : { height: 0, opacity: .45 }}
-                          animate={{ height: `${Math.max((Math.abs(item.available) / monthlyDashboard.chartMax) * 100, item.hasData ? 8 : 0)}%`, opacity: item.hasData ? 1 : .3 }}
-                          transition={{ duration: .48, delay: reduceMotion ? 0 : index * .045 + .04, ease: [0.22, 1, 0.36, 1] }}
-                        />
-                      </div>
-                      <small>{labelMonth(item.month).slice(0, 3)}</small>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </div>
-          </article>
-
-          <article className="panel comparison-panel">
-            <div className="panel-heading"><div><span className="eyebrow">COMPARAÇÃO</span><h2>Como este mês se comporta</h2></div><span className="status-pill">{monthlyDashboard.previousHasData ? `vs. ${labelMonth(monthlyDashboard.previousMonth)}` : "Histórico inicial"}</span></div>
-            <div className="comparison-grid">
-              <motion.div
-                className={`comparison-card ${!monthlyDashboard.previousHasData ? "neutral" : monthlyDashboard.spentDelta > 0 ? "negative" : monthlyDashboard.spentDelta < 0 ? "positive" : "neutral"}`}
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Gastos vs. mês passado</span>
-                <strong>{monthlyDashboard.previousHasData ? `${monthlyDashboard.spentDelta > 0 ? "+" : monthlyDashboard.spentDelta < 0 ? "-" : ""}${money.format(Math.abs(monthlyDashboard.spentDelta))}` : "Sem base"}</strong>
-                <small>{monthlyDashboard.previousHasData && monthlyDashboard.spentDeltaPercent !== null ? `${Math.abs(Math.round(monthlyDashboard.spentDeltaPercent))}% ${monthlyDashboard.spentDelta > 0 ? "acima" : monthlyDashboard.spentDelta < 0 ? "abaixo" : "igual"} ao mês anterior` : "Registre mais um mês para comparar"}</small>
-              </motion.div>
-              <motion.div
-                className="comparison-card"
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, delay: reduceMotion ? 0 : .05, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Categoria que mais cresceu</span>
-                <strong>{monthlyDashboard.categoryGrowth ? monthlyDashboard.categoryGrowth.name : "Estável"}</strong>
-                <small>{monthlyDashboard.categoryGrowth ? `Subiu ${money.format(monthlyDashboard.categoryGrowth.delta)} em relação ao mês anterior` : "Nenhuma categoria aumentou agora"}</small>
-              </motion.div>
-              <motion.div
-                className={`comparison-card ${monthlyDashboard.averageAvailable < 0 ? "negative" : "positive"}`}
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, delay: reduceMotion ? 0 : .1, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Saldo livre médio</span>
-                <strong>{money.format(monthlyDashboard.averageAvailable)}</strong>
-                <small>Média dos meses com dados nos últimos 6 meses</small>
-              </motion.div>
-              <motion.div
-                className="comparison-card planned"
-                initial={reduceMotion ? false : { opacity: 0, y: 14, scale: .98 }}
-                whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-                whileHover={reduceMotion ? undefined : { y: -3, scale: 1.01 }}
-                viewport={{ once: true, amount: .35 }}
-                transition={{ duration: .38, delay: reduceMotion ? 0 : .15, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <span>Total planejado futuro</span>
-                <strong>{money.format(monthlyDashboard.plannedUpcoming)}</strong>
-                <small>Planos futuros + parcelas simuladas dos próximos 3 meses</small>
-              </motion.div>
-            </div>
-            <div className="monthly-chart" aria-label="Histórico dos últimos 6 meses">
-              {monthlyDashboard.monthSummaries.map((item, index) => (
-                <div className="monthly-bar" key={item.month}>
-                  <div>
-                    <motion.span
-                      className="spent-bar"
-                      initial={reduceMotion ? false : { height: 0, opacity: .45 }}
-                      animate={{ height: `${Math.max((item.spent / monthlyDashboard.chartMax) * 100, item.spent > 0 ? 8 : 0)}%`, opacity: item.spent > 0 ? 1 : .3 }}
-                      transition={{ duration: .5, delay: reduceMotion ? 0 : index * .045, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                    <motion.span
-                      className={`available-bar ${item.available < 0 ? "negative" : ""}`}
-                      initial={reduceMotion ? false : { height: 0, opacity: .45 }}
-                      animate={{ height: `${Math.max((Math.abs(item.available) / monthlyDashboard.chartMax) * 100, item.hasData ? 8 : 0)}%`, opacity: item.hasData ? 1 : .3 }}
-                      transition={{ duration: .5, delay: reduceMotion ? 0 : index * .045 + .04, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                  </div>
-                  <small>{labelMonth(item.month).slice(0, 3)}</small>
-                </div>
-              ))}
-            </div>
-          </article>
-
-          <article className="panel quick-panel">
-            <span className="eyebrow">ATALHOS</span><h2>O que vamos anotar?</h2>
-            <button className="quick-action" onClick={openExpenseModal}><span className="card-icon coral"><Icon name="plus"/></span><span><strong>Novo gasto</strong><small>Registre o que já saiu</small></span><Icon name="chevronRight"/></button>
-            <button className="quick-action" onClick={openPlannedModal}><span className="card-icon purple"><Icon name="cart"/></span><span><strong>Planejar compra</strong><small>Reserve antes de gastar</small></span><Icon name="chevronRight"/></button>
-            <button className="quick-action" onClick={openSavingsGoalModal}><span className="card-icon savings"><Icon name="target"/></span><span><strong>Novo objetivo</strong><small>Separe dinheiro do saldo livre</small></span><Icon name="chevronRight"/></button>
-          </article>
-          </>}
-
-          {view === "expenses" && <>
-          <article className="panel spending-panel">
-            <div className="panel-heading"><div><span className="eyebrow">DISTRIBUIÇÃO</span><h2>Onde seu dinheiro foi</h2></div></div>
-            <div className="spending-impact">
-              <div className="donut expense-donut" style={{ "--progress": `${spentPercent * 3.6}deg`, background: categoryDonutBackground } as React.CSSProperties}><div><strong>{Math.round(spentPercent)}%</strong><span>do salário</span></div></div>
-              <div><span>Você gastou</span><strong>{money.format(spent)}</strong><small>{salary > 0 ? `${money.format(salarySpent)} do salário${mealSpent > 0 ? ` + ${money.format(mealSpent)} do vale` : ""}` : "Cadastre seu salário para comparar"}</small>
-                {expensesByCategory.length > 0 && <div className="spending-category-chips">
-                  {expensesByCategory.slice(0, 3).map((item) => {
-                    const percentage = salary > 0 ? Math.round((item.total / salary) * 100) : 0;
-                    return <span key={item.category} style={{ borderColor: item.details.color, color: item.details.color }}><i style={{ backgroundColor: item.details.color }}/>{item.details.name} · {percentage}%</span>;
-                  })}
-                </div>}
-              </div>
-            </div>
-            {expensesByCategory.length === 0 ? <div className="chart-empty">As categorias aparecerão aqui quando você registrar um gasto.</div> : <div className="category-breakdown">
-              {expensesByCategory.map((item) => {
-                const percentage = spent > 0 ? (item.total / spent) * 100 : 0;
-                return <div className="category-row" key={item.category}>
-                  <div><span><i className="category-dot" style={{ backgroundColor: item.details.color }}/><Icon name={item.details.icon} size={13}/>{item.details.name}</span><strong>{money.format(item.total)}</strong></div>
-                  <div className="category-track"><span style={{ width: `${percentage}%`, backgroundColor: item.details.color }}/></div>
-                  <small>{Math.round(percentage)}% dos gastos</small>
-                </div>;
-              })}
-            </div>}
-            {expensesByCategory[0] && <div className="top-category"><span>Categoria com maior gasto</span><strong>{expensesByCategory[0].details.name}</strong><small>{money.format(expensesByCategory[0].total)}</small></div>}
-          </article>
-
-          <article className="panel list-panel focused-list expense-list-panel" id="gastos">
-            <div className="panel-heading"><div><span className="eyebrow">MOVIMENTAÇÕES</span><h2>Todos os gastos</h2></div><button className="text-button" onClick={openExpenseModal}><Icon name="plus" size={17}/>Adicionar</button></div>
-            {visibleExpenses.length > 0 && <div className="expense-filters">
-              <label><span>Pesquisar</span><input value={expenseCategorySearch} onChange={(event) => setExpenseCategorySearch(event.target.value)} placeholder="Buscar categoria"/></label>
-              <label><span>Categoria</span><select value={expenseCategory} onChange={(event) => setExpenseCategory(event.target.value as Category | "Todas")}><option value="Todas">Todas as categorias</option>{filteredCategoryOptions.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label>
-              <label><span>Ordenar por</span><select value={expenseSort} onChange={(event) => setExpenseSort(event.target.value as "recent" | "highest" | "lowest")}><option value="recent">Mais recentes</option><option value="highest">Maior valor</option><option value="lowest">Menor valor</option></select></label>
-              <small>{visibleExpenses.length} {visibleExpenses.length === 1 ? "resultado" : "resultados"}</small>
-            </div>}
-            {data.expenses.length === 0 && activeRecurringExpenses.length === 0 ? <Empty icon="wallet" title="Nenhum gasto por aqui" text="Quando você registrar uma saída, ela aparece nesta lista." action="Registrar primeiro gasto" onClick={openExpenseModal}/> :
-              visibleExpenses.length === 0 ? <div className="filter-empty"><strong>Nenhum gasto nesta categoria</strong><span>Escolha outra categoria para visualizar os lançamentos.</span></div> :
-              <div className="item-list">{visibleExpenses.map((item) => <div className={`list-item ${item.kind === "recurring" ? "recurring-list-item" : ""}`} key={`${item.kind}-${item.id}`}><CategoryMark category={categoryDetails(item.category)}/><div><strong>{item.description}</strong><small>{categoryName(item.category)} · {item.source === "meal" ? "Vale-alimentação" : "Salário"} · {item.kind === "recurring" ? `Fixo todo mês, dia ${item.day}` : shortDate.format(new Date(`${item.date}T00:00:00Z`))}</small></div><b>- {money.format(item.amount)}</b>{item.kind === "recurring" ? <button className="icon-button" aria-label="Pular gasto fixo neste mês" title="Pular neste mês" onClick={() => toggleRecurringExpenseMonth(item)}><Icon name="check" size={17}/></button> : <button className="icon-button" aria-label="Editar gasto" onClick={() => openEditExpenseModal(item)}><Icon name="pencil" size={17}/></button>}{item.kind === "recurring" ? <button className="icon-button" aria-label="Editar gasto fixo" onClick={() => openEditRecurringExpenseModal(item)}><Icon name="pencil" size={17}/></button> : <button className="icon-button" aria-label="Excluir gasto" onClick={() => update((current) => ({ ...current, expenses: current.expenses.filter((entry) => entry.id !== item.id) }))}><Icon name="trash" size={17}/></button>}</div>)}</div>}
-          </article>
-          </>}
+          {view === "expenses" && <ExpensesPage entries={expenseEntries} categories={categoryOptions} methods={paymentMethods} available={available} monthLabel={labelMonth(month)} dashboard={cardDashboard}
+            onAdd={openExpenseModal}
+            onEdit={(item) => item.kind === "recurring" ? openEditRecurringExpenseModal(item) : openEditExpenseModal(item)}
+            onRemove={(item) => item.kind === "recurring" ? toggleRecurringExpenseMonth(item) : update((current) => ({ ...current, expenses: current.expenses.filter((entry) => entry.id !== item.id) }))}/>}
 
           {view === "planning" && <>
+          <section className="planning-workspace" aria-label="Tipos de planejamento">
+            <div className="planning-tabs" role="tablist" aria-label="Escolha o que deseja planejar">
+              {planningTabs.map((tab) => <Link key={tab.id} role="tab" aria-selected={planningTab === tab.id} className={planningTab === tab.id ? "active" : ""} href={`/planejamento/${tab.id === "trip" ? "viagem" : tab.id === "home" ? "moradia" : "carro"}`}><Icon name={tab.icon} size={18}/><span>{tab.label}</span></Link>)}
+            </div>
+            <motion.div className={`planning-page ${planningContext.accent}`} key={planningTab} initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : .24 }}>
+              <section className="planning-profile-card">
+                <div className="planning-profile-heading"><span className="planning-profile-icon"><Icon name={planningTabs.find((tab) => tab.id === planningTab)?.icon || "target"} size={23}/></span><div><span className="eyebrow">{planningContext.eyebrow}</span><h2>{planningProfile.name || planningContext.emptyTitle}</h2><p>{planningProfile.detail || "Preencha os dados ao lado para transformar essa ideia em um plano financeiro."}</p></div></div>
+                <div className="planning-progress"><div><span>Progresso da meta</span><strong>{Math.round(planningProgress)}%</strong></div><div><i style={{ width: `${planningProgress}%` }}/></div><small>{money.format(planningProfile.savedAmount)} de {money.format(planningTarget)}</small></div>
+                <div className="planning-profile-actions"><button type="button" className="primary-button" onClick={openSavingsGoalModal}><Icon name="plus" size={16}/>Criar reserva mensal</button><button type="button" className="secondary-button" onClick={openPlannedModal}><Icon name="cart" size={16}/>Adicionar item</button></div>
+              </section>
+
+              <section className="planning-widget planning-editor-widget">
+                <div className="planning-widget-heading"><div><span className="eyebrow">O QUE VOCÊ QUER</span><h3>Detalhes do plano</h3></div><span className="autosave-label"><Icon name="cloud" size={14}/>Salvo automaticamente</span></div>
+                <div className="planning-editor-fields"><label>{planningContext.nameLabel}<input value={planningProfile.name} onChange={(event) => updatePlanningProfile({ name: event.target.value })} placeholder={planningContext.namePlaceholder}/></label><label>{planningContext.detailLabel}<input value={planningProfile.detail} onChange={(event) => updatePlanningProfile({ detail: event.target.value })} placeholder={planningContext.detailPlaceholder}/></label></div>
+                <label>Observações<textarea value={planningProfile.notes} onChange={(event) => updatePlanningProfile({ notes: event.target.value })} placeholder="Preferências, links, lugares ou qualquer detalhe importante..."/></label>
+              </section>
+
+              <section className="planning-metrics">
+                <article className="planning-widget metric"><span>Valor da meta</span><strong>{money.format(planningTarget)}</strong><small>{estimatedPlanningCost > 0 && !planningProfile.targetAmount ? "calculado pelos custos" : "quanto você pretende investir"}</small></article>
+                <article className="planning-widget metric"><span>Ainda falta</span><strong>{money.format(planningRemaining)}</strong><small>{planningProgress > 0 ? `${Math.round(planningProgress)}% do caminho concluído` : "adicione o que já guardou"}</small></article>
+                <article className="planning-widget metric highlight"><span>Previsão</span><strong>{planningMonths === null ? "—" : `${planningMonths} ${planningMonths === 1 ? "mês" : "meses"}`}</strong><small>com o aporte mensal informado</small></article>
+              </section>
+
+              <section className="planning-widget planning-budget-widget">
+                <div className="planning-widget-heading"><div><span className="eyebrow">ORÇAMENTO</span><h3>Monte a estimativa</h3></div><strong>{money.format(estimatedPlanningCost)}</strong></div>
+                <div className="planning-cost-grid">{planningContext.costLabels.map((label, index) => <label key={label}><span>{label}</span><input type="number" min="0" step="0.01" value={planningProfile.costs[index] || ""} onChange={(event) => { const costs = [...planningProfile.costs] as [number, number, number]; costs[index] = Number(event.target.value) || 0; updatePlanningProfile({ costs }); }} placeholder="R$ 0,00"/></label>)}</div>
+                <div className="planning-money-fields"><label>Meta total personalizada<input type="number" min="0" step="0.01" value={planningProfile.targetAmount || ""} onChange={(event) => updatePlanningProfile({ targetAmount: Number(event.target.value) || 0 })} placeholder={estimatedPlanningCost ? money.format(estimatedPlanningCost) : "R$ 0,00"}/></label><label>Já tenho guardado<input type="number" min="0" step="0.01" value={planningProfile.savedAmount || ""} onChange={(event) => updatePlanningProfile({ savedAmount: Number(event.target.value) || 0 })} placeholder="R$ 0,00"/></label><label>Consigo guardar por mês<input type="number" min="0" step="0.01" value={planningProfile.monthlyAmount || ""} onChange={(event) => updatePlanningProfile({ monthlyAmount: Number(event.target.value) || 0 })} placeholder="R$ 0,00"/></label></div>
+              </section>
+            </motion.div>
+          </section>
+
           <article className="panel savings-panel" id="reservas">
             <div className="panel-heading"><div><span className="eyebrow">RESERVA/OBJETIVO</span><h2>Dinheiro que não fica livre</h2></div><button className="text-button add-plan-button" onClick={openSavingsGoalModal}><Icon name="plus" size={18}/>Adicionar objetivo</button></div>
             <p className="planning-intro">Defina quanto vai guardar por mês. A reserva continua nos próximos meses e sai do saldo livre junto com gastos e compras planejadas.</p>
@@ -1696,6 +1509,8 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
                 <button className="primary-button" type="submit">Salvar valores</button>
               </form>
             </article>
+
+            <article className="panel settings-panel"><div className="settings-heading"><span className="settings-icon"><Icon name="wallet"/></span><div><h2>Seus cartões ganharam um espaço próprio</h2><p>Acompanhe gastos e gerencie seus cartões na sua carteira.</p></div></div><Link href="/cartoes" className="text-button">Abrir meus cartões <Icon name="chevronRight" size={16}/></Link></article>
 
             <article className="panel settings-panel settings-recurring-panel">
               <div className="settings-heading"><span className="settings-icon"><Icon name="arrowUp"/></span><div><span className="eyebrow">GASTOS RECORRENTES</span><h2>Fixos de todo mês</h2><p>Aluguel, internet, academia, assinaturas e outras contas entram automaticamente no saldo.</p></div></div>
@@ -1778,7 +1593,7 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
         </section>
       </motion.main>
 
-      <nav className="mobile-nav"><Link className={view === "overview" ? "active" : ""} href="/"><Icon name="grid"/><small>Resumo</small></Link><Link className={view === "expenses" ? "active" : ""} href="/gastos"><Icon name="wallet"/><small>Gastos</small></Link><button onClick={() => view === "planning" ? openPlannedModal() : openExpenseModal()}><Icon name="plus"/></button><Link className={view === "planning" ? "active" : ""} href="/planejamento"><Icon name="target"/><small>Planejar</small></Link><Link className={view === "settings" ? "active" : ""} href="/configuracoes"><Icon name="settings"/><small>Ajustes</small></Link></nav>
+      <nav className={`mobile-nav ${view === "cards" ? "has-cards-active" : ""}`}><Link className={view === "overview" ? "active" : ""} href="/"><Icon name="grid"/><small>Resumo</small></Link><Link className={view === "expenses" ? "active" : ""} href="/gastos"><Icon name="wallet"/><small>Gastos</small></Link><Link className={view === "cards" ? "active" : ""} href="/cartoes"><Icon name="wallet"/><small>Cartões</small></Link><button onClick={() => view === "planning" ? openPlannedModal() : openExpenseModal()}><Icon name="plus"/></button><Link className={view === "planning" ? "active" : ""} href="/planejamento/viagem"><Icon name="target"/><small>Planejar</small></Link><Link className={view === "settings" ? "active" : ""} href="/configuracoes"><Icon name="settings"/><small>Ajustes</small></Link></nav>
 
       {onboardingOpen && <div className="modal-backdrop onboarding-backdrop" role="presentation">
         <section className="modal onboarding-modal" role="dialog" aria-modal="true" aria-label="Guia inicial">
@@ -1842,14 +1657,21 @@ export function OrganizzeApp({ view = "overview" }: { view?: OrganizzeView }) {
 
       {modal === "salary" && <Modal title="Qual é o seu salário?" subtitle="O valor pode continuar nos próximos meses ou valer apenas para o mês selecionado." onClose={() => setModal(null)}><form onSubmit={saveSalary}><label>Salário líquido<input name="salary" type="number" min="0" step="0.01" defaultValue={salary || ""} placeholder="R$ 0,00" autoFocus required/></label><label>Aplicar alteração<select name="scope" defaultValue="forward"><option value="forward">Deste mês em diante</option><option value="month">Somente neste mês</option></select></label><button className="primary-button" type="submit">Salvar salário</button></form></Modal>}
       {modal === "meal" && <Modal title="Vale-alimentação" subtitle="O valor pode continuar nos próximos meses ou valer apenas para o mês selecionado." onClose={() => setModal(null)}><form onSubmit={saveMealAllowance}><label>Valor recebido<input name="mealAllowance" type="number" min="0" step="0.01" defaultValue={mealAllowance || ""} placeholder="R$ 0,00" autoFocus required/></label><label>Aplicar alteração<select name="scope" defaultValue="forward"><option value="forward">Deste mês em diante</option><option value="month">Somente neste mês</option></select></label><button className="primary-button" type="submit">Salvar vale-alimentação</button></form></Modal>}
-      {modal === "expense" && <Modal title={editingExpense ? "Editar gasto" : "Registrar novo gasto"} subtitle="Anote agora para não precisar lembrar depois." onClose={closeExpenseModal}><form onSubmit={saveExpense}><label>Descrição<input name="description" placeholder="Ex.: Mercado da semana" defaultValue={editingExpense?.description || ""} autoFocus required/></label><div className="form-row"><label>Valor<input name="amount" type="number" min="0.01" step="0.01" defaultValue={editingExpense?.amount || ""} placeholder="R$ 0,00" required/></label><label>Data<input name="date" type="date" defaultValue={editingExpense?.date || new Date().toISOString().slice(0, 10)} required/></label></div><label>Pago com<select name="source" defaultValue={editingExpense?.source || "salary"}><option value="salary">Salário</option><option value="meal">Vale-alimentação</option></select></label><CategorySelect categories={categoryOptions} defaultValue={editingExpense?.category || "Outros"}/><button className="primary-button" type="submit">{editingExpense ? "Salvar alterações" : "Adicionar gasto"}</button></form></Modal>}
+      {modal === "expense" && <Modal title={editingExpense ? "Editar gasto" : "Registrar novo gasto"} subtitle="Anote agora para não precisar lembrar depois." onClose={closeExpenseModal}><form onSubmit={saveExpense}><label>Descrição<input name="description" placeholder="Ex.: Mercado da semana" defaultValue={editingExpense?.description || ""} autoFocus required/></label><div className="form-row"><label>Valor<input name="amount" type="number" min="0.01" step="0.01" defaultValue={editingExpense?.amount || ""} placeholder="R$ 0,00" required/></label><label>Data<input name="date" type="date" defaultValue={editingExpense?.date || new Date().toISOString().slice(0, 10)} required/></label></div><label>Cartão / forma de pagamento<select name="paymentMethodId" onChange={(event) => setAddingExpenseCard(event.target.value === "new-card")} defaultValue={editingExpense?.paymentMethodId || expensePaymentPreset || (editingExpense?.source === "meal" ? "legacy-meal" : "legacy-salary")}><option value="legacy-salary">Salário / conta corrente</option><option value="legacy-meal">Vale-alimentação</option>{paymentMethods.map((item) => <option value={item.id} key={item.id}>{item.name} · {paymentTypeLabel(item.type)}{item.lastFour ? ` · final ${item.lastFour}` : ""}</option>)}<option value="new-card">+ Cadastrar cartão agora</option></select></label>{addingExpenseCard ? <fieldset className="inline-card-fields"><legend>Qual cartão você usou?</legend><label>Nome do cartão<input name="cardName" placeholder="Ex.: Nubank, Itaú, C&amp;A" required maxLength={40} pattern=".*\S.*" title="Informe o nome do cartão"/></label><div className="form-row"><label>Tipo<select name="cardType" defaultValue="credit"><option value="credit">Crédito</option><option value="debit">Débito</option></select></label><label>Final do cartão (opcional)<input name="cardLastFour" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} placeholder="1234"/></label></div><small className="form-hint">Ao salvar o gasto, este cartão fica cadastrado para as próximas compras.</small></fieldset> : <small className="form-hint">Selecione seu cartão ou escolha “+ Cadastrar cartão agora” na lista.</small>}<CategorySelect categories={categoryOptions} defaultValue={editingExpense?.category || "Outros"}/><button className="primary-button" type="submit">{editingExpense ? "Salvar alterações" : "Adicionar gasto"}</button></form></Modal>}
       {modal === "recurringExpense" && <Modal title={editingRecurringExpense ? "Editar gasto fixo" : "Novo gasto fixo"} subtitle="Use para contas que voltam todo mês, como aluguel, internet, academia ou assinaturas." onClose={closeRecurringExpenseModal}><form onSubmit={saveRecurringExpense}>
         <label>Descrição<input name="description" placeholder="Ex.: Internet" defaultValue={editingRecurringExpense?.description || ""} autoFocus required/></label>
         <div className="form-row"><label>Valor<input name="amount" type="number" min="0.01" step="0.01" defaultValue={editingRecurringExpense?.amount || ""} placeholder="R$ 0,00" required/></label><label>Dia de cobrança<input name="day" type="number" min="1" max="31" step="1" defaultValue={editingRecurringExpense?.day || 1} required/></label></div>
-        <label>Pago com<select name="source" defaultValue={editingRecurringExpense?.source || "salary"}><option value="salary">Salário</option><option value="meal">Vale-alimentação</option></select></label>
+        <label>Pago com<select name="paymentMethodId" defaultValue={editingRecurringExpense?.paymentMethodId || (editingRecurringExpense?.source === "meal" ? "legacy-meal" : "legacy-salary")}><option value="legacy-salary">Salário / conta corrente</option><option value="legacy-meal">Vale-alimentação</option>{paymentMethods.map((item) => <option value={item.id} key={item.id}>{item.name} · {paymentTypeLabel(item.type)}</option>)}</select></label>
         <label>Começar<select name="startsIn" defaultValue={editingRecurringExpense?.startsInMonth || month}><option value={month}>Neste mês</option><option value={shiftMonth(month, 1)}>Próximo mês</option></select></label>
         <CategorySelect categories={categoryOptions} defaultValue={editingRecurringExpense?.category || "Casa"}/>
         <button className="primary-button" type="submit">{editingRecurringExpense ? "Salvar gasto fixo" : "Adicionar gasto fixo"}</button>
+      </form></Modal>}
+      {modal === "paymentMethod" && <Modal title={editingPaymentMethod ? "Editar meio de pagamento" : "Novo meio de pagamento"} subtitle="Dê um nome fácil de reconhecer, como Itaú Platinum ou Cartão C&A." onClose={() => { setEditingPaymentMethod(null); setModal(null); }}><form onSubmit={savePaymentMethod}>
+        <label>Nome<input name="name" placeholder="Ex.: Itaú, C&A, Nubank" defaultValue={editingPaymentMethod?.name || ""} autoFocus required maxLength={40}/></label>
+        <div className="form-row"><label>Tipo<select name="type" defaultValue={editingPaymentMethod?.type || "credit"}><option value="credit">Cartão de crédito</option><option value="debit">Cartão de débito</option><option value="pix">Pix</option><option value="cash">Dinheiro</option><option value="meal">Vale-alimentação</option></select></label><label>Últimos 4 dígitos<input name="lastFour" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} placeholder="1234" defaultValue={editingPaymentMethod?.lastFour || ""}/></label></div>
+        <div className="form-row"><label>Limite do cartão (opcional)<input name="creditLimit" type="number" min="0" step="0.01" placeholder="R$ 0,00" defaultValue={editingPaymentMethod?.creditLimit || ""}/></label><label>Dia de fechamento<input name="closingDay" type="number" min="1" max="31" defaultValue={editingPaymentMethod?.closingDay || 1}/></label></div>
+        <label>Dia de vencimento<input name="dueDay" type="number" min="1" max="31" defaultValue={editingPaymentMethod?.dueDay || 1}/></label>
+        <CardAppearanceEditor key={editingPaymentMethod?.id || "new"} method={editingPaymentMethod} submitLabel={editingPaymentMethod ? "Salvar alterações" : "Adicionar meio de pagamento"}/>
       </form></Modal>}
       {modal === "savingsGoal" && <Modal title={editingSavingsGoal ? "Editar objetivo" : "Nova reserva/objetivo"} subtitle="Separe uma quantia mensal para ela deixar de aparecer como saldo livre." onClose={closeSavingsGoalModal}><form onSubmit={saveSavingsGoal}>
         <label>Nome do objetivo<input name="name" placeholder="Ex.: Viagem, reserva de emergência" defaultValue={editingSavingsGoal?.name || ""} autoFocus required maxLength={80}/></label>
